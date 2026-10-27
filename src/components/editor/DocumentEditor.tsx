@@ -30,6 +30,7 @@ import {
   ShieldCheck,
   ChevronRight,
   Search,
+  Copy,
 } from "lucide-react";
 import { SharePopover } from "./SharePopover";
 import { autoCorrectOnInput } from "@/lib/autocorrect";
@@ -49,6 +50,181 @@ interface BlockItem {
   url?: string;
   checked?: boolean;
   taskId?: string;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function formatTaskItem(
+  block: BlockItem,
+  tasks: LocalTask[],
+  stages: LocalProjectStage[]
+): { plain: string; html: string } {
+  const task = tasks.find((t) => t.id === block.taskId);
+  if (!task) {
+    return {
+      plain: "[Project Task Ticket]",
+      html: `<div>[Project Task Ticket]</div>`,
+    };
+  }
+  const stage = stages.find((s) => s.id === task.stageId);
+  const stageName = stage?.name || task.stage.replace(/_/g, " ");
+  const plain = `[${task.projectTaskId}] ${task.title} (Priority: ${task.priority}, Stage: ${stageName})`;
+  const html = `<div style="border:1px solid #e4e4e7;border-radius:8px;padding:8px 12px;margin:8px 0;background:#fafafa;"><strong>${escapeHtml(
+    task.projectTaskId
+  )}</strong> ${escapeHtml(task.title)} <span style="font-size:11px;color:#6b7280;">(${escapeHtml(
+    stageName
+  )})</span></div>`;
+  return { plain, html };
+}
+
+function formatBlockItem(
+  block: BlockItem,
+  tasks: LocalTask[],
+  stages: LocalProjectStage[]
+): { plain: string; html: string } {
+  const text = block.text || "";
+  switch (block.type) {
+    case "heading": {
+      const level = block.level || 1;
+      const hashes = "#".repeat(level);
+      const tag = level === 1 ? "h1" : level === 2 ? "h2" : "h3";
+      return {
+        plain: `${hashes} ${text}`,
+        html: `<${tag}>${escapeHtml(text)}</${tag}>`,
+      };
+    }
+    case "bullet":
+      return {
+        plain: `- ${text}`,
+        html: `<ul><li>${escapeHtml(text)}</li></ul>`,
+      };
+    case "check":
+      return {
+        plain: `[${block.checked ? "x" : " "}] ${text}`,
+        html: `<div><input type="checkbox" ${block.checked ? "checked" : ""} readonly /> ${escapeHtml(text)}</div>`,
+      };
+    case "callout":
+      return {
+        plain: `> ℹ️ ${text}`,
+        html: `<div style="background:#f4f4f5;border-left:4px solid #3b82f6;padding:8px 12px;margin:8px 0;border-radius:4px;">ℹ️ ${escapeHtml(text)}</div>`,
+      };
+    case "quote":
+      return {
+        plain: `> ${text}`,
+        html: `<blockquote style="border-left:3px solid #d4d4d8;padding-left:12px;margin:8px 0;color:#52525b;font-style:italic;">${escapeHtml(text)}</blockquote>`,
+      };
+    case "code":
+      return {
+        plain: `\`\`\`\n${text}\n\`\`\``,
+        html: `<pre style="background:#18181b;color:#f4f4f5;padding:12px;border-radius:6px;overflow-x:auto;"><code>${escapeHtml(text)}</code></pre>`,
+      };
+    case "divider":
+      return {
+        plain: `---`,
+        html: `<hr style="border:none;border-top:1px solid #e4e4e7;margin:16px 0;" />`,
+      };
+    case "image":
+      return {
+        plain: block.url ? `![${text || "image"}](${block.url})` : text,
+        html: block.url
+          ? `<p><img src="${escapeHtml(block.url)}" alt="${escapeHtml(text || "image")}" style="max-width:100%;border-radius:8px;" /></p>`
+          : `<p>${escapeHtml(text)}</p>`,
+      };
+    case "task":
+      return formatTaskItem(block, tasks, stages);
+    case "paragraph":
+    default:
+      return {
+        plain: text,
+        html: `<p>${escapeHtml(text)}</p>`,
+      };
+  }
+}
+
+function formatNoteContent(
+  title: string,
+  blocks: BlockItem[],
+  tasks: LocalTask[],
+  stages: LocalProjectStage[],
+  selectedIds?: Set<string>
+): { plain: string; html: string } {
+  const filteredBlocks =
+    selectedIds && selectedIds.size > 0
+      ? blocks.filter((b) => selectedIds.has(b.id))
+      : blocks;
+
+  const plainParts: string[] = [];
+  const htmlParts: string[] = [];
+
+  const includeTitle =
+    !selectedIds || selectedIds.size === 0 || selectedIds.size === blocks.length;
+  if (includeTitle && title.trim()) {
+    plainParts.push(`# ${title.trim()}`);
+    htmlParts.push(`<h1>${escapeHtml(title.trim())}</h1>`);
+  }
+
+  for (const b of filteredBlocks) {
+    const formatted = formatBlockItem(b, tasks, stages);
+    plainParts.push(formatted.plain);
+    htmlParts.push(formatted.html);
+  }
+
+  return {
+    plain: plainParts.join("\n\n"),
+    html: htmlParts.join("\n"),
+  };
+}
+
+async function copyToClipboard(plainText: string, htmlText: string): Promise<boolean> {
+  try {
+    if (typeof window !== "undefined" && navigator?.clipboard) {
+      if (typeof ClipboardItem !== "undefined" && htmlText) {
+        try {
+          const blobText = new Blob([plainText], { type: "text/plain" });
+          const blobHtml = new Blob([htmlText], { type: "text/html" });
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": blobText,
+              "text/html": blobHtml,
+            }),
+          ]);
+          return true;
+        } catch {
+          // Fall back to writeText
+        }
+      }
+      if (navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(plainText);
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to execCommand
+  }
+
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = plainText;
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    textarea.style.top = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const successful = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return successful;
+  } catch (err) {
+    console.error("Clipboard copy failed:", err);
+    return false;
+  }
 }
 
 interface DocumentEditorProps {
@@ -91,6 +267,17 @@ export function DocumentEditor({
   const [taskSearchQuery, setTaskSearchQuery] = useState("");
   const [editingTask, setEditingTask] = useState<LocalTask | null>(null);
   const [hoveredCardTaskId, setHoveredCardTaskId] = useState<string | null>(null);
+
+  // Canvas Selection & Multi-Block Copy State
+  const [isAllSelected, setIsAllSelected] = useState(false);
+  const [selectedBlockIds, setSelectedBlockIds] = useState<Set<string>>(new Set());
+  const [copiedToast, setCopiedToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const lastCtrlARef = useRef<{ blockId: string; time: number } | null>(null);
+  const selectionAnchorIdxRef = useRef<number | null>(null);
+  const isDraggingMouseRef = useRef(false);
+  const dragStartIndexRef = useRef<number | null>(null);
 
   // Auto-resize for textareas to prevent scroll jumps
   const textareaRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
@@ -574,12 +761,265 @@ export function DocumentEditor({
     }
   };
 
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((cur) => (cur === msg ? null : cur));
+    }, 2500);
+  }, []);
+
+  const selectAllCanvas = useCallback(() => {
+    setIsAllSelected(true);
+    setSelectedBlockIds(new Set(blocks.map((b) => b.id)));
+  }, [blocks]);
+
+  const clearSelection = useCallback(() => {
+    setIsAllSelected(false);
+    setSelectedBlockIds(new Set());
+    selectionAnchorIdxRef.current = null;
+    isDraggingMouseRef.current = false;
+    dragStartIndexRef.current = null;
+  }, []);
+
+  const handleCopyEntireNote = useCallback(async () => {
+    const { plain, html } = formatNoteContent(title, blocks, availableTasks, availableStages);
+    const success = await copyToClipboard(plain, html);
+    if (success) {
+      setCopiedToast(true);
+      setTimeout(() => setCopiedToast(false), 2000);
+      showToast(`Copied note to clipboard (${blocks.length} blocks)`);
+    } else {
+      showToast("Failed to copy note to clipboard");
+    }
+  }, [title, blocks, availableTasks, availableStages, showToast]);
+
+  const handleCopySelectedBlocks = useCallback(async () => {
+    if (selectedBlockIds.size === 0) return;
+    const { plain, html } = formatNoteContent(
+      isAllSelected ? title : "",
+      blocks,
+      availableTasks,
+      availableStages,
+      selectedBlockIds
+    );
+    const success = await copyToClipboard(plain, html);
+    if (success) {
+      setCopiedToast(true);
+      setTimeout(() => setCopiedToast(false), 2000);
+      showToast(`Copied ${selectedBlockIds.size} block${selectedBlockIds.size > 1 ? "s" : ""} to clipboard`);
+    }
+  }, [isAllSelected, title, blocks, availableTasks, availableStages, selectedBlockIds, showToast]);
+
+  const handleCopySingleBlock = useCallback(
+    async (block: BlockItem) => {
+      const { plain, html } = formatBlockItem(block, availableTasks, availableStages);
+      const success = await copyToClipboard(plain, html);
+      if (success) {
+        showToast("Block copied to clipboard");
+      }
+    },
+    [availableTasks, availableStages, showToast]
+  );
+
+  const handleFocusBlock = useCallback(
+    (blockId: string) => {
+      if (isAllSelected || selectedBlockIds.size > 0) {
+        clearSelection();
+      }
+      setFocusedBlockId(blockId);
+    },
+    [isAllSelected, selectedBlockIds, clearSelection]
+  );
+
+  const handleBlockRowClick = (blockId: string, idx: number, e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      e.preventDefault();
+      const anchorIdx = selectionAnchorIdxRef.current ?? idx;
+      const start = Math.min(anchorIdx, idx);
+      const end = Math.max(anchorIdx, idx);
+      const rangeIds = new Set(blocks.slice(start, end + 1).map((b) => b.id));
+      setSelectedBlockIds(rangeIds);
+      setIsAllSelected(rangeIds.size === blocks.length);
+    } else {
+      selectionAnchorIdxRef.current = idx;
+    }
+  };
+
+  // Intercept native copy event across the document
+  useEffect(() => {
+    const handleNativeCopy = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement;
+      const isTypingInInput =
+        activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement;
+
+      if (isAllSelected) {
+        e.preventDefault();
+        const { plain, html } = formatNoteContent(title, blocks, availableTasks, availableStages);
+        e.clipboardData?.setData("text/plain", plain);
+        e.clipboardData?.setData("text/html", html);
+        setCopiedToast(true);
+        setTimeout(() => setCopiedToast(false), 2000);
+        showToast(`Copied entire note to clipboard (${blocks.length} blocks)`);
+        return;
+      }
+
+      if (selectedBlockIds.size > 0 && !isTypingInInput) {
+        e.preventDefault();
+        const { plain, html } = formatNoteContent(
+          "",
+          blocks,
+          availableTasks,
+          availableStages,
+          selectedBlockIds
+        );
+        e.clipboardData?.setData("text/plain", plain);
+        e.clipboardData?.setData("text/html", html);
+        setCopiedToast(true);
+        setTimeout(() => setCopiedToast(false), 2000);
+        showToast(`Copied ${selectedBlockIds.size} block${selectedBlockIds.size > 1 ? "s" : ""} to clipboard`);
+        return;
+      }
+    };
+
+    document.addEventListener("copy", handleNativeCopy);
+    return () => document.removeEventListener("copy", handleNativeCopy);
+  }, [isAllSelected, selectedBlockIds, title, blocks, availableTasks, availableStages, showToast]);
+
+  // Global keydown listener for selection navigation and hotkeys
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (editingTask || isSetPinModalOpen || sharePopoverOpen) return;
+
+      const activeEl = document.activeElement;
+      const isInsideInput =
+        activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+
+      // Escape key clears any active selection
+      if (e.key === "Escape") {
+        if (isAllSelected || selectedBlockIds.size > 0) {
+          e.preventDefault();
+          clearSelection();
+        }
+        return;
+      }
+
+      // Ctrl+A / Cmd+A when focus is outside any textarea/input (e.g. canvas background or handle)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !isInsideInput) {
+        e.preventDefault();
+        selectAllCanvas();
+        return;
+      }
+
+      // Ctrl+C / Cmd+C when canvas is selected
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
+        if (isAllSelected) {
+          e.preventDefault();
+          handleCopyEntireNote();
+          return;
+        }
+        if (selectedBlockIds.size > 0 && !isInsideInput) {
+          e.preventDefault();
+          handleCopySelectedBlocks();
+          return;
+        }
+      }
+
+      // Arrow navigation when multiple blocks are selected
+      if ((isAllSelected || selectedBlockIds.size > 0) && !isInsideInput) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const selectedIndices = blocks
+            .map((b, i) => (selectedBlockIds.has(b.id) ? i : -1))
+            .filter((i) => i >= 0);
+          clearSelection();
+          const targetIndex =
+            e.key === "ArrowDown"
+              ? Math.min((selectedIndices[selectedIndices.length - 1] ?? 0) + 1, blocks.length - 1)
+              : Math.max((selectedIndices[0] ?? 0) - 1, 0);
+          const targetBlock = blocks[targetIndex];
+          if (targetBlock) {
+            const el = document.getElementById(`block-input-${targetBlock.id}`);
+            if (el) el.focus();
+          }
+        }
+      }
+    };
+
+    const handleWindowMouseUp = () => {
+      isDraggingMouseRef.current = false;
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    window.addEventListener("mouseup", handleWindowMouseUp);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+      window.removeEventListener("mouseup", handleWindowMouseUp);
+    };
+  }, [
+    editingTask,
+    isSetPinModalOpen,
+    sharePopoverOpen,
+    isAllSelected,
+    selectedBlockIds,
+    blocks,
+    clearSelection,
+    selectAllCanvas,
+    handleCopyEntireNote,
+    handleCopySelectedBlocks,
+  ]);
+
   // Keyboard navigation & block management
   const handleKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
     block: BlockItem,
     idx: number
   ) => {
+    // Intercept Ctrl+A / Cmd+A in block textareas
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+      const target = e.currentTarget;
+      const isEntireBlockSelected =
+        target.selectionStart === 0 && target.selectionEnd === target.value.length;
+      const now = Date.now();
+      const isQuickDoubleTap =
+        lastCtrlARef.current &&
+        lastCtrlARef.current.blockId === block.id &&
+        now - lastCtrlARef.current.time < 800;
+
+      lastCtrlARef.current = { blockId: block.id, time: now };
+
+      // If the block text is already fully selected OR user pressed Ctrl+A twice OR block is empty
+      if (isEntireBlockSelected || isQuickDoubleTap || !block.text) {
+        e.preventDefault();
+        target.blur();
+        selectAllCanvas();
+        return;
+      }
+    }
+
+    // Shift + ArrowDown at the end of block: expand selection to next block
+    if (e.shiftKey && e.key === "ArrowDown" && idx < blocks.length - 1) {
+      const target = e.currentTarget;
+      if (target.selectionEnd === target.value.length) {
+        e.preventDefault();
+        target.blur();
+        selectionAnchorIdxRef.current = idx;
+        setSelectedBlockIds(new Set([block.id, blocks[idx + 1].id]));
+        return;
+      }
+    }
+
+    // Shift + ArrowUp at start of block: expand selection to previous block
+    if (e.shiftKey && e.key === "ArrowUp" && idx > 0) {
+      const target = e.currentTarget;
+      if (target.selectionStart === 0) {
+        e.preventDefault();
+        target.blur();
+        selectionAnchorIdxRef.current = idx;
+        setSelectedBlockIds(new Set([block.id, blocks[idx - 1].id]));
+        return;
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
 
@@ -867,6 +1307,24 @@ export function DocumentEditor({
             <SyncIndicator />
           </div>
 
+          {/* Copy Entire Note Button */}
+          <button
+            type="button"
+            onClick={handleCopyEntireNote}
+            title="Copy entire note canvas to clipboard (Ctrl+A then Ctrl+C)"
+            aria-label="Copy Note"
+            className="p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 font-medium flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+          >
+            {copiedToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-zinc-500" />
+            )}
+            <span className="hidden sm:inline">
+              {copiedToast ? "Copied Note!" : "Copy Note"}
+            </span>
+          </button>
+
           {/* Fix Grammar & Spelling Button with distinct Wand2 icon */}
           <button
             onClick={handleFixDocumentGrammar}
@@ -1128,6 +1586,43 @@ export function DocumentEditor({
                   </div>
                 </div>
 
+                {/* Canvas Clipboard Options */}
+                <div className="pt-1.5 border-t border-zinc-100 dark:border-zinc-800">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-2 block mb-1">
+                    Canvas Clipboard
+                  </span>
+                  <div className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCopyEntireNote();
+                        setPreferencesOpen(false);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Copy Entire Note</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-400">Ctrl+A C</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectAllCanvas();
+                        setPreferencesOpen(false);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <CheckSquare className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Select All Blocks</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-400">Ctrl+A</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Mobile Quick Actions: Copilot & New Page */}
                 {(onOpenAiCopilot || onCreateNewPage) && (
                   <div className="pt-1.5 border-t border-zinc-100 dark:border-zinc-800 space-y-1 sm:hidden">
@@ -1181,36 +1676,118 @@ export function DocumentEditor({
           lang="en-US"
           ref={(el) => registerTextarea("doc-title-input", el)}
           onInput={(e) => autoResizeTextarea(e.currentTarget)}
+          onFocus={() => {
+            if (isAllSelected || selectedBlockIds.size > 0) {
+              clearSelection();
+            }
+            setFocusedBlockId(null);
+          }}
           onChange={(e) => {
             handleTitleChange(e.target.value);
             autoResizeTextarea(e.currentTarget);
           }}
-          className="w-full text-3xl sm:text-4xl font-bold tracking-tight bg-transparent text-zinc-900 dark:text-zinc-50 border-none outline-none resize-none overflow-hidden break-words whitespace-pre-wrap mb-6 leading-tight"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (blocks.length > 0) {
+                const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
+                if (firstBlockEl) firstBlockEl.focus();
+              }
+              return;
+            }
+            if (e.key === "ArrowDown" && blocks.length > 0) {
+              const target = e.currentTarget;
+              if (target.selectionEnd === target.value.length) {
+                e.preventDefault();
+                const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
+                if (firstBlockEl) firstBlockEl.focus();
+              }
+            }
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+              const target = e.currentTarget;
+              const isEntireTitleSelected =
+                target.selectionStart === 0 && target.selectionEnd === target.value.length;
+              const now = Date.now();
+              const isQuickDoubleTap =
+                lastCtrlARef.current &&
+                lastCtrlARef.current.blockId === "doc-title" &&
+                now - lastCtrlARef.current.time < 800;
+
+              lastCtrlARef.current = { blockId: "doc-title", time: now };
+
+              if (isEntireTitleSelected || isQuickDoubleTap || !title) {
+                e.preventDefault();
+                target.blur();
+                selectAllCanvas();
+                return;
+              }
+            }
+          }}
+          className={`w-full text-3xl sm:text-4xl font-bold tracking-tight bg-transparent text-zinc-900 dark:text-zinc-50 border-none outline-none resize-none overflow-hidden break-words whitespace-pre-wrap mb-6 leading-tight transition-all rounded-lg ${
+            isAllSelected
+              ? "bg-blue-500/10 dark:bg-blue-500/15 ring-2 ring-blue-500/30 px-2 py-1"
+              : ""
+          }`}
         />
 
         {/* Blocks Rendering */}
         <div className="space-y-2">
-          {blocks.map((block, idx) => (
-            <div key={block.id} className="group relative flex items-start">
-              {/* Block Action Handles */}
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -left-11 top-1.5 flex items-center gap-0.5 z-10 select-none">
-                <button
-                  type="button"
-                  onClick={() => setSlashMenuIndex(slashMenuIndex === idx ? null : idx)}
-                  title="Add block below"
-                  className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeBlock(block.id)}
-                  title="Delete block"
-                  className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+          {blocks.map((block, idx) => {
+            const isSelected = isAllSelected || selectedBlockIds.has(block.id);
+            return (
+              <div
+                key={block.id}
+                onClick={(e) => handleBlockRowClick(block.id, idx, e)}
+                onMouseDown={(e) => {
+                  if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
+                    return;
+                  }
+                  isDraggingMouseRef.current = true;
+                  dragStartIndexRef.current = idx;
+                  selectionAnchorIdxRef.current = idx;
+                }}
+                onMouseEnter={() => {
+                  if (isDraggingMouseRef.current && dragStartIndexRef.current !== null) {
+                    const start = Math.min(dragStartIndexRef.current, idx);
+                    const end = Math.max(dragStartIndexRef.current, idx);
+                    const rangeIds = new Set(blocks.slice(start, end + 1).map((b) => b.id));
+                    setSelectedBlockIds(rangeIds);
+                    setIsAllSelected(rangeIds.size === blocks.length);
+                  }
+                }}
+                className={`group relative flex items-start rounded-xl p-1 -mx-1 transition-all ${
+                  isSelected
+                    ? "bg-blue-500/10 dark:bg-blue-500/15 ring-1 ring-blue-500/40 dark:ring-blue-500/50 shadow-2xs"
+                    : ""
+                }`}
+              >
+                {/* Block Action Handles */}
+                <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -left-16 top-1.5 flex items-center gap-0.5 z-10 select-none bg-white/90 dark:bg-zinc-900/90 backdrop-blur-xs p-0.5 rounded-md border border-zinc-200/60 dark:border-zinc-800/60 shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => setSlashMenuIndex(slashMenuIndex === idx ? null : idx)}
+                    title="Add block below"
+                    className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopySingleBlock(block)}
+                    title="Copy this block"
+                    className="p-1 rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeBlock(block.id)}
+                    title="Delete block"
+                    className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
               {/* Block Content by Type */}
               <div className="flex-1 min-w-0">
@@ -1225,7 +1802,7 @@ export function DocumentEditor({
                     lang="en-US"
                     ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                     onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                    onFocus={() => setFocusedBlockId(block.id)}
+                    onFocus={() => handleFocusBlock(block.id)}
                     onBlur={() => setFocusedBlockId(null)}
                     onChange={(e) => {
                       handleBlockTextChange(block.id, e.target.value);
@@ -1247,7 +1824,7 @@ export function DocumentEditor({
                     lang="en-US"
                     ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                     onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                    onFocus={() => setFocusedBlockId(block.id)}
+                    onFocus={() => handleFocusBlock(block.id)}
                     onBlur={() => setFocusedBlockId(null)}
                     onChange={(e) => {
                       handleBlockTextChange(block.id, e.target.value);
@@ -1269,7 +1846,7 @@ export function DocumentEditor({
                     lang="en-US"
                     ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                     onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                    onFocus={() => setFocusedBlockId(block.id)}
+                    onFocus={() => handleFocusBlock(block.id)}
                     onBlur={() => setFocusedBlockId(null)}
                     onChange={(e) => {
                       handleBlockTextChange(block.id, e.target.value);
@@ -1293,7 +1870,7 @@ export function DocumentEditor({
                       lang="en-US"
                       ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                       onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                      onFocus={() => setFocusedBlockId(block.id)}
+                      onFocus={() => handleFocusBlock(block.id)}
                       onBlur={() => setFocusedBlockId(null)}
                       onChange={(e) => {
                         handleBlockTextChange(block.id, e.target.value);
@@ -1323,7 +1900,7 @@ export function DocumentEditor({
                       lang="en-US"
                       ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                       onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                      onFocus={() => setFocusedBlockId(block.id)}
+                      onFocus={() => handleFocusBlock(block.id)}
                       onBlur={() => setFocusedBlockId(null)}
                       onChange={(e) => {
                         handleBlockTextChange(block.id, e.target.value);
@@ -1352,7 +1929,7 @@ export function DocumentEditor({
                       lang="en-US"
                       ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                       onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                      onFocus={() => setFocusedBlockId(block.id)}
+                      onFocus={() => handleFocusBlock(block.id)}
                       onBlur={() => setFocusedBlockId(null)}
                       onChange={(e) => {
                         handleBlockTextChange(block.id, e.target.value);
@@ -1376,7 +1953,7 @@ export function DocumentEditor({
                       lang="en-US"
                       ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                       onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                      onFocus={() => setFocusedBlockId(block.id)}
+                      onFocus={() => handleFocusBlock(block.id)}
                       onBlur={() => setFocusedBlockId(null)}
                       onChange={(e) => {
                         handleBlockTextChange(block.id, e.target.value);
@@ -1399,7 +1976,7 @@ export function DocumentEditor({
                       autoCapitalize="none"
                       ref={(el) => registerTextarea(`block-input-${block.id}`, el)}
                       onInput={(e) => autoResizeTextarea(e.currentTarget)}
-                      onFocus={() => setFocusedBlockId(block.id)}
+                      onFocus={() => handleFocusBlock(block.id)}
                       onBlur={() => setFocusedBlockId(null)}
                       onChange={(e) => {
                         handleBlockTextChange(block.id, e.target.value);
@@ -1805,7 +2382,8 @@ export function DocumentEditor({
                 </div>
               )}
             </div>
-          ))}
+          );
+        })}
         </div>
 
         {/* Bottom Add Block Triggers */}
@@ -1871,6 +2449,62 @@ export function DocumentEditor({
         title="Set Note Lock PIN"
         description="Choose a 4-digit PIN to lock this note. Once set, this note can only be accessed with your PIN or via email recovery."
       />
+
+      {/* Floating Canvas / Multi-Block Selection Action Bar */}
+      {(isAllSelected || selectedBlockIds.size > 0) && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-zinc-900/95 dark:bg-zinc-100/95 text-white dark:text-zinc-900 px-4 py-2.5 rounded-full shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs font-medium border border-zinc-700/50 dark:border-zinc-300/50 animate-in fade-in slide-in-from-bottom-3 duration-150">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+            <span>
+              {isAllSelected
+                ? `Entire note selected (${blocks.length} block${blocks.length === 1 ? "" : "s"})`
+                : `${selectedBlockIds.size} block${selectedBlockIds.size > 1 ? "s" : ""} selected`}
+            </span>
+          </div>
+
+          <div className="h-3.5 w-px bg-zinc-700 dark:bg-zinc-300" />
+
+          <button
+            type="button"
+            onClick={isAllSelected ? handleCopyEntireNote : handleCopySelectedBlocks}
+            className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-full font-semibold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-xs"
+          >
+            {copiedToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-300" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>{copiedToast ? "Copied to Clipboard!" : "Copy (Ctrl+C)"}</span>
+          </button>
+
+          {!isAllSelected && (
+            <button
+              type="button"
+              onClick={selectAllCanvas}
+              className="px-2.5 py-1 hover:bg-white/10 dark:hover:bg-zinc-900/10 rounded-full transition-colors text-zinc-300 dark:text-zinc-600 hover:text-white dark:hover:text-zinc-900 cursor-pointer"
+            >
+              Select All
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={clearSelection}
+            title="Deselect (Esc)"
+            className="p-1 hover:bg-white/10 dark:hover:bg-zinc-900/10 rounded-full transition-colors text-zinc-400 dark:text-zinc-500 hover:text-white dark:hover:text-zinc-900 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-zinc-900/95 dark:bg-zinc-100/95 text-white dark:text-zinc-900 px-4 py-2 rounded-xl shadow-xl flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-top-2 duration-150 border border-zinc-800 dark:border-zinc-200 backdrop-blur-xs">
+          <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
     </div>
   );
 }
