@@ -29,6 +29,8 @@ import {
   CheckCheck,
   ShieldCheck,
   ChevronRight,
+  ChevronLeft,
+  BookOpen,
   Search,
   Copy,
 } from "lucide-react";
@@ -41,6 +43,11 @@ import { SyncIndicator } from "@/components/layout/SyncIndicator";
 
 // In-memory session cache of pages unlocked by PIN in current browsing session
 const sessionUnlockedPageIds = new Set<string>();
+
+export interface NoteSheet {
+  id: string;
+  blocks: BlockItem[];
+}
 
 interface BlockItem {
   id: string;
@@ -246,6 +253,15 @@ export function DocumentEditor({
   const [secretToken, setSecretToken] = useState<string | null>(null);
   const [slashMenuIndex, setSlashMenuIndex] = useState<number | null>(null);
 
+  // Book Note Sheets / Pages State (multi-page notes with book-like navigation)
+  const [sheets, setSheets] = useState<NoteSheet[]>([{ id: "sheet-1", blocks: [] }]);
+  const [currentSheetIndex, setCurrentSheetIndex] = useState<number>(0);
+  const sheetsRef = useRef<NoteSheet[]>(sheets);
+  sheetsRef.current = sheets;
+  const currentSheetIndexRef = useRef<number>(currentSheetIndex);
+  currentSheetIndexRef.current = currentSheetIndex;
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+
   // Document Preferences & Autocorrect State
   const [layout, setLayout] = useState<"centered" | "full">("centered");
   const [fontFamily, setFontFamily] = useState<"sans" | "serif" | "mono">("sans");
@@ -332,11 +348,30 @@ export function DocumentEditor({
         if (p.layout) setLayout(p.layout as any);
         if (p.fontFamily) setFontFamily(p.fontFamily as any);
         if (p.fontSize) setFontSize(p.fontSize as any);
-        const b = p.content?.blocks || [
-          { id: "b1", type: "heading", level: 1, text: p.title || "Untitled Document" },
-          { id: "b2", type: "paragraph", text: "" },
-        ];
-        setBlocks(b);
+        const loadedSheets: NoteSheet[] =
+          Array.isArray(p.content?.sheets) && p.content.sheets.length > 0
+            ? p.content.sheets
+            : [
+                {
+                  id: "sheet-1",
+                  blocks: p.content?.blocks || [
+                    { id: "b1", type: "heading", level: 1, text: p.title || "Untitled Document" },
+                    { id: "b2", type: "paragraph", text: "" },
+                  ],
+                },
+              ];
+        const sheetIdx =
+          typeof p.content?.currentSheetIndex === "number" &&
+          p.content.currentSheetIndex >= 0 &&
+          p.content.currentSheetIndex < loadedSheets.length
+            ? p.content.currentSheetIndex
+            : 0;
+
+        setSheets(loadedSheets);
+        sheetsRef.current = loadedSheets;
+        setCurrentSheetIndex(sheetIdx);
+        currentSheetIndexRef.current = sheetIdx;
+        setBlocks(loadedSheets[sheetIdx].blocks);
       }
     }
     loadPage();
@@ -548,17 +583,39 @@ export function DocumentEditor({
 
   // Debounced autosave
   const saveContent = useCallback(
-    async (updatedTitle: string, updatedBlocks: BlockItem[], currentToken: string | null) => {
+    async (
+      updatedTitle: string,
+      updatedBlocks: BlockItem[],
+      currentToken: string | null,
+      customSheets?: NoteSheet[],
+      customSheetIndex?: number
+    ) => {
       if (!page) return;
 
       const nextVersion = (page.version || 1) + 1;
       lastSavedVersionRef.current = nextVersion;
 
+      const activeIdx = customSheetIndex !== undefined ? customSheetIndex : currentSheetIndexRef.current;
+      const baseSheets = customSheets || sheetsRef.current;
+      const nextSheets = baseSheets.map((s, idx) =>
+        idx === activeIdx ? { ...s, blocks: updatedBlocks } : s
+      );
+      if (nextSheets.length === 0) {
+        nextSheets.push({ id: "sheet-1", blocks: updatedBlocks });
+      }
+
+      sheetsRef.current = nextSheets;
+      currentSheetIndexRef.current = activeIdx;
+
       const updatedPage: LocalPage = {
         ...page,
         title: updatedTitle,
         secretToken: currentToken,
-        content: { blocks: updatedBlocks },
+        content: {
+          blocks: updatedBlocks,
+          sheets: nextSheets,
+          currentSheetIndex: activeIdx,
+        },
         version: nextVersion,
         updatedAt: new Date(),
       };
@@ -566,7 +623,11 @@ export function DocumentEditor({
       await localDb.pages.put(updatedPage);
       await syncManager.queueMutation("page", page.id, "UPSERT", {
         title: updatedTitle,
-        content: { blocks: updatedBlocks },
+        content: {
+          blocks: updatedBlocks,
+          sheets: nextSheets,
+          currentSheetIndex: activeIdx,
+        },
         secretToken: currentToken,
         isPrivate: page.isPrivate,
         isLocked: page.isLocked,
@@ -575,6 +636,89 @@ export function DocumentEditor({
     },
     [page]
   );
+
+  // Book-like Note Page Navigation Handlers
+  const handleAddSheet = () => {
+    const updatedSheets = sheets.map((s, idx) =>
+      idx === currentSheetIndex ? { ...s, blocks } : s
+    );
+    const newSheet: NoteSheet = {
+      id: `sheet_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      blocks: [
+        { id: `b_${Date.now()}_1`, type: "paragraph", text: "" },
+      ],
+    };
+    const nextSheets = [...updatedSheets, newSheet];
+    const nextIndex = nextSheets.length - 1;
+
+    setSheets(nextSheets);
+    setCurrentSheetIndex(nextIndex);
+    setBlocks(newSheet.blocks);
+    saveContent(title, newSheet.blocks, secretToken, nextSheets, nextIndex);
+    showToast(`Created Page ${nextIndex + 1}`);
+
+    if (canvasScrollRef.current) {
+      canvasScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    setTimeout(() => {
+      const el = document.getElementById(`block-input-${newSheet.blocks[0].id}`);
+      if (el) el.focus();
+    }, 100);
+  };
+
+  const handlePrevSheet = () => {
+    if (currentSheetIndex <= 0) return;
+    const updatedSheets = sheets.map((s, idx) =>
+      idx === currentSheetIndex ? { ...s, blocks } : s
+    );
+    const prevIndex = currentSheetIndex - 1;
+    const targetBlocks = updatedSheets[prevIndex].blocks;
+
+    setSheets(updatedSheets);
+    setCurrentSheetIndex(prevIndex);
+    setBlocks(targetBlocks);
+    saveContent(title, targetBlocks, secretToken, updatedSheets, prevIndex);
+
+    if (canvasScrollRef.current) {
+      canvasScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const handleNextSheet = () => {
+    if (currentSheetIndex >= sheets.length - 1) return;
+    const updatedSheets = sheets.map((s, idx) =>
+      idx === currentSheetIndex ? { ...s, blocks } : s
+    );
+    const nextIndex = currentSheetIndex + 1;
+    const targetBlocks = updatedSheets[nextIndex].blocks;
+
+    setSheets(updatedSheets);
+    setCurrentSheetIndex(nextIndex);
+    setBlocks(targetBlocks);
+    saveContent(title, targetBlocks, secretToken, updatedSheets, nextIndex);
+
+    if (canvasScrollRef.current) {
+      canvasScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const handleDeleteSheet = () => {
+    if (sheets.length <= 1) return;
+    const confirmDelete = window.confirm(
+      `Delete Page ${currentSheetIndex + 1} of ${sheets.length}? This will permanently remove all text on this page.`
+    );
+    if (!confirmDelete) return;
+
+    const nextSheets = sheets.filter((_, idx) => idx !== currentSheetIndex);
+    const nextIndex = Math.min(currentSheetIndex, nextSheets.length - 1);
+    const targetBlocks = nextSheets[nextIndex].blocks;
+
+    setSheets(nextSheets);
+    setCurrentSheetIndex(nextIndex);
+    setBlocks(targetBlocks);
+    saveContent(title, targetBlocks, secretToken, nextSheets, nextIndex);
+    showToast(`Deleted page. Now on Page ${nextIndex + 1}`);
+  };
 
   const scheduleSave = (updatedTitle: string, updatedBlocks: BlockItem[]) => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -782,16 +926,37 @@ export function DocumentEditor({
   }, []);
 
   const handleCopyEntireNote = useCallback(async () => {
-    const { plain, html } = formatNoteContent(title, blocks, availableTasks, availableStages);
+    let plain = "";
+    let html = "";
+    if (sheets.length > 1) {
+      const sheetPartsPlain: string[] = [];
+      const sheetPartsHtml: string[] = [];
+      if (title.trim()) {
+        sheetPartsPlain.push(`# ${title.trim()}`);
+        sheetPartsHtml.push(`<h1>${escapeHtml(title.trim())}</h1>`);
+      }
+      sheets.forEach((sheet, idx) => {
+        const sheetBlocks = idx === currentSheetIndex ? blocks : sheet.blocks;
+        const formatted = formatNoteContent("", sheetBlocks, availableTasks, availableStages);
+        sheetPartsPlain.push(`--- Page ${idx + 1} ---\n\n${formatted.plain}`);
+        sheetPartsHtml.push(`<hr /><h3>Page ${idx + 1}</h3>${formatted.html}`);
+      });
+      plain = sheetPartsPlain.join("\n\n");
+      html = sheetPartsHtml.join("\n");
+    } else {
+      const formatted = formatNoteContent(title, blocks, availableTasks, availableStages);
+      plain = formatted.plain;
+      html = formatted.html;
+    }
     const success = await copyToClipboard(plain, html);
     if (success) {
       setCopiedToast(true);
       setTimeout(() => setCopiedToast(false), 2000);
-      showToast(`Copied note to clipboard (${blocks.length} blocks)`);
+      showToast(sheets.length > 1 ? `Copied all ${sheets.length} pages to clipboard` : `Copied note to clipboard (${blocks.length} blocks)`);
     } else {
       showToast("Failed to copy note to clipboard");
     }
-  }, [title, blocks, availableTasks, availableStages, showToast]);
+  }, [title, blocks, sheets, currentSheetIndex, availableTasks, availableStages, showToast]);
 
   const handleCopySelectedBlocks = useCallback(async () => {
     if (selectedBlockIds.size === 0) return;
@@ -1207,6 +1372,7 @@ export function DocumentEditor({
 
   return (
     <div
+      ref={canvasScrollRef}
       onPaste={handleCanvasPaste}
       onClick={(e) => {
         if (e.target === e.currentTarget && blocks.length > 0) {
@@ -1221,6 +1387,7 @@ export function DocumentEditor({
           }
         }
       }}
+      style={{ scrollPaddingBottom: "85vh" }}
       className={`flex-1 flex flex-col h-full bg-white dark:bg-zinc-950 overflow-y-auto ${fontClass}`}
     >
       {/* Editor Top Bar: Responsive Single Bar on Mobile, Full Canvas Bar on Desktop */}
@@ -1310,6 +1477,61 @@ export function DocumentEditor({
                 <CheckCheck className="w-3.5 h-3.5" />
               </span>
             </>
+          )}
+        </div>
+
+        {/* Book Note Pages Navigation (Flip through pages like images in a book) */}
+        <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 px-1 py-0.5 rounded-lg border border-zinc-200/80 dark:border-zinc-800/80 text-xs shadow-2xs shrink-0">
+          <button
+            type="button"
+            onClick={handlePrevSheet}
+            disabled={currentSheetIndex === 0}
+            title={currentSheetIndex === 0 ? "First page" : `Flip to Page ${currentSheetIndex}`}
+            aria-label="Previous Page"
+            className="p-1 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="flex items-center gap-1 px-1 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 select-none whitespace-nowrap">
+            <BookOpen className="w-3 h-3 text-zinc-400 hidden sm:inline" />
+            <span>Page {currentSheetIndex + 1} of {sheets.length}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleNextSheet}
+            disabled={currentSheetIndex >= sheets.length - 1}
+            title={currentSheetIndex >= sheets.length - 1 ? "Last page" : `Flip to Page ${currentSheetIndex + 2}`}
+            aria-label="Next Page"
+            className="p-1 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="h-3.5 w-px bg-zinc-200 dark:bg-zinc-800 mx-0.5" />
+
+          <button
+            type="button"
+            onClick={handleAddSheet}
+            title="Add new page to this note"
+            aria-label="Add Page"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-800 transition-colors cursor-pointer text-[11px] font-medium"
+          >
+            <Plus className="w-3 h-3 text-zinc-500" />
+            <span className="hidden sm:inline">Page</span>
+          </button>
+
+          {sheets.length > 1 && (
+            <button
+              type="button"
+              onClick={handleDeleteSheet}
+              title={`Delete Page ${currentSheetIndex + 1}`}
+              aria-label="Delete Page"
+              className="p-1 rounded text-zinc-400 hover:text-rose-500 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
           )}
         </div>
 
@@ -1689,8 +1911,18 @@ export function DocumentEditor({
             }
           }
         }}
-        className={`${containerWidth} ${sizeClass} mx-auto pt-8 sm:pt-10 pb-[80vh] space-y-4 transition-all duration-200 min-h-screen cursor-text`}
+        className={`${containerWidth} ${sizeClass} mx-auto pt-8 sm:pt-10 space-y-4 transition-all duration-200 min-h-screen cursor-text`}
       >
+        {/* Book Page Context Header (Same note, same title, page indication) */}
+        {sheets.length > 1 && (
+          <div className="flex items-center gap-2 text-xs text-zinc-400 font-medium pb-1">
+            <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Page {currentSheetIndex + 1} of {sheets.length}</span>
+            <span className="text-zinc-300 dark:text-zinc-700">•</span>
+            <span className="text-[11px] text-zinc-400">Flip pages using buttons above or at bottom</span>
+          </div>
+        )}
+
         {/* Document Title Input */}
         <textarea
           id="doc-title-input"
@@ -2438,6 +2670,69 @@ export function DocumentEditor({
             <span>Add picture</span>
           </button>
         </div>
+
+        {/* Bottom Page Turn Controls (Book-like navigation) */}
+        <div className="pt-6 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrevSheet}
+              disabled={currentSheetIndex === 0}
+              className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Previous Page</span>
+            </button>
+
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 px-1">
+              Page {currentSheetIndex + 1} of {sheets.length}
+            </span>
+
+            {currentSheetIndex < sheets.length - 1 ? (
+              <button
+                type="button"
+                onClick={handleNextSheet}
+                className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <span>Next Page</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAddSheet}
+                className="text-xs px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 font-medium flex items-center gap-1 transition-colors cursor-pointer shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Page ({sheets.length + 1})</span>
+              </button>
+            )}
+          </div>
+
+          <span className="text-[11px] text-zinc-400">
+            {blocks.length} block{blocks.length === 1 ? "" : "s"} on this page
+          </span>
+        </div>
+
+        {/* Dedicated Overscroll Spacer for Typewriter / Infinite Scroll Past Bottom Line */}
+        <div
+          onClick={() => {
+            if (blocks.length > 0) {
+              const lastBlock = blocks[blocks.length - 1];
+              const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
+              if (lastEl) {
+                lastEl.focus();
+                const len = lastEl.value.length;
+                if ("setSelectionRange" in lastEl) {
+                  lastEl.setSelectionRange(len, len);
+                }
+              }
+            }
+          }}
+          style={{ height: "85vh" }}
+          className="w-full cursor-text pointer-events-auto"
+          aria-hidden="true"
+        />
       </div>
 
       {/* Embedded Task Governance Modal */}
