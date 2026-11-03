@@ -637,6 +637,25 @@ export function DocumentEditor({
     [page]
   );
 
+  // Word-like viewport boundary check: only scroll if typing at the very bottom edge (~2cm / 75px)
+  const ensureBlockVisible = useCallback((el: HTMLElement) => {
+    if (!canvasScrollRef.current) return;
+    const container = canvasScrollRef.current;
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+
+    // 2 cm threshold (~75px) from the bottom of the visible viewport
+    const bottomThreshold = containerRect.bottom - 75;
+
+    if (elRect.bottom > bottomThreshold) {
+      const delta = elRect.bottom - bottomThreshold;
+      container.scrollBy({ top: delta, behavior: "smooth" });
+    } else if (elRect.top < containerRect.top + 60) {
+      const delta = elRect.top - (containerRect.top + 60);
+      container.scrollBy({ top: delta, behavior: "smooth" });
+    }
+  }, []);
+
   // Book-like Note Page Navigation Handlers
   const handleAddSheet = () => {
     const updatedSheets = sheets.map((s, idx) =>
@@ -662,7 +681,10 @@ export function DocumentEditor({
     }
     setTimeout(() => {
       const el = document.getElementById(`block-input-${newSheet.blocks[0].id}`);
-      if (el) el.focus();
+      if (el) {
+        el.focus({ preventScroll: true });
+        ensureBlockVisible(el);
+      }
     }, 100);
   };
 
@@ -1104,7 +1126,10 @@ export function DocumentEditor({
           const targetBlock = blocks[targetIndex];
           if (targetBlock) {
             const el = document.getElementById(`block-input-${targetBlock.id}`);
-            if (el) el.focus();
+            if (el) {
+              el.focus({ preventScroll: true });
+              ensureBlockVisible(el);
+            }
           }
         }
       }
@@ -1211,7 +1236,10 @@ export function DocumentEditor({
 
       setTimeout(() => {
         const el = document.getElementById(`block-input-${newBlock.id}`);
-        if (el) el.focus();
+        if (el) {
+          el.focus({ preventScroll: true });
+          ensureBlockVisible(el);
+        }
       }, 20);
       return;
     }
@@ -1228,11 +1256,12 @@ export function DocumentEditor({
           setTimeout(() => {
             const el = document.getElementById(`block-input-${prevBlock.id}`) as HTMLInputElement | HTMLTextAreaElement | null;
             if (el) {
-              el.focus();
+              el.focus({ preventScroll: true });
               const len = el.value.length;
               if ("setSelectionRange" in el) {
                 el.setSelectionRange(len, len);
               }
+              ensureBlockVisible(el);
             }
           }, 20);
         }
@@ -1245,8 +1274,11 @@ export function DocumentEditor({
       if ("selectionStart" in target && target.selectionStart === 0) {
         e.preventDefault();
         const prevBlock = blocks[idx - 1];
-        const el = document.getElementById(`block-input-${prevBlock.id}`);
-        if (el) el.focus();
+        const el = document.getElementById(`block-input-${prevBlock.id}`) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el) {
+          el.focus({ preventScroll: true });
+          ensureBlockVisible(el);
+        }
       }
     }
 
@@ -1255,8 +1287,11 @@ export function DocumentEditor({
       if ("selectionEnd" in target && target.selectionEnd === target.value.length) {
         e.preventDefault();
         const nextBlock = blocks[idx + 1];
-        const el = document.getElementById(`block-input-${nextBlock.id}`);
-        if (el) el.focus();
+        const el = document.getElementById(`block-input-${nextBlock.id}`) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el) {
+          el.focus({ preventScroll: true });
+          ensureBlockVisible(el);
+        }
       }
     }
   };
@@ -1288,7 +1323,10 @@ export function DocumentEditor({
     if (type !== "task") {
       setTimeout(() => {
         const el = document.getElementById(`block-input-${newBlock.id}`);
-        if (el) el.focus();
+        if (el) {
+          el.focus({ preventScroll: true });
+          ensureBlockVisible(el);
+        }
       }, 20);
     }
   };
@@ -1379,15 +1417,15 @@ export function DocumentEditor({
           const lastBlock = blocks[blocks.length - 1];
           const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
           if (lastEl) {
-            lastEl.focus();
+            lastEl.focus({ preventScroll: true });
             const len = lastEl.value.length;
             if ("setSelectionRange" in lastEl) {
               lastEl.setSelectionRange(len, len);
             }
+            ensureBlockVisible(lastEl);
           }
         }
       }}
-      style={{ scrollPaddingBottom: "85vh" }}
       className={`flex-1 flex flex-col h-full bg-white dark:bg-zinc-950 overflow-y-auto ${fontClass}`}
     >
       {/* Editor Top Bar: Responsive Single Bar on Mobile, Full Canvas Bar on Desktop */}
@@ -1903,26 +1941,17 @@ export function DocumentEditor({
             const lastBlock = blocks[blocks.length - 1];
             const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
             if (lastEl) {
-              lastEl.focus();
+              lastEl.focus({ preventScroll: true });
               const len = lastEl.value.length;
               if ("setSelectionRange" in lastEl) {
                 lastEl.setSelectionRange(len, len);
               }
+              ensureBlockVisible(lastEl);
             }
           }
         }}
         className={`${containerWidth} ${sizeClass} mx-auto pt-8 sm:pt-10 space-y-4 transition-all duration-200 min-h-screen cursor-text`}
       >
-        {/* Book Page Context Header (Same note, same title, page indication) */}
-        {sheets.length > 1 && (
-          <div className="flex items-center gap-2 text-xs text-zinc-400 font-medium pb-1">
-            <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Page {currentSheetIndex + 1} of {sheets.length}</span>
-            <span className="text-zinc-300 dark:text-zinc-700">•</span>
-            <span className="text-[11px] text-zinc-400">Flip pages using buttons above or at bottom</span>
-          </div>
-        )}
-
         {/* Document Title Input */}
         <textarea
           id="doc-title-input"
@@ -1949,7 +1978,10 @@ export function DocumentEditor({
               e.preventDefault();
               if (blocks.length > 0) {
                 const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
-                if (firstBlockEl) firstBlockEl.focus();
+                if (firstBlockEl) {
+                  firstBlockEl.focus({ preventScroll: true });
+                  ensureBlockVisible(firstBlockEl);
+                }
               }
               return;
             }
@@ -1958,7 +1990,10 @@ export function DocumentEditor({
               if (target.selectionEnd === target.value.length) {
                 e.preventDefault();
                 const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
-                if (firstBlockEl) firstBlockEl.focus();
+                if (firstBlockEl) {
+                  firstBlockEl.focus({ preventScroll: true });
+                  ensureBlockVisible(firstBlockEl);
+                }
               }
             }
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -2671,49 +2706,6 @@ export function DocumentEditor({
           </button>
         </div>
 
-        {/* Bottom Page Turn Controls (Book-like navigation) */}
-        <div className="pt-6 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrevSheet}
-              disabled={currentSheetIndex === 0}
-              className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Previous Page</span>
-            </button>
-
-            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 px-1">
-              Page {currentSheetIndex + 1} of {sheets.length}
-            </span>
-
-            {currentSheetIndex < sheets.length - 1 ? (
-              <button
-                type="button"
-                onClick={handleNextSheet}
-                className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <span>Next Page</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleAddSheet}
-                className="text-xs px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 font-medium flex items-center gap-1 transition-colors cursor-pointer shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>New Page ({sheets.length + 1})</span>
-              </button>
-            )}
-          </div>
-
-          <span className="text-[11px] text-zinc-400">
-            {blocks.length} block{blocks.length === 1 ? "" : "s"} on this page
-          </span>
-        </div>
-
         {/* Dedicated Overscroll Spacer for Typewriter / Infinite Scroll Past Bottom Line */}
         <div
           onClick={() => {
@@ -2721,11 +2713,12 @@ export function DocumentEditor({
               const lastBlock = blocks[blocks.length - 1];
               const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
               if (lastEl) {
-                lastEl.focus();
+                lastEl.focus({ preventScroll: true });
                 const len = lastEl.value.length;
                 if ("setSelectionRange" in lastEl) {
                   lastEl.setSelectionRange(len, len);
                 }
+                ensureBlockVisible(lastEl);
               }
             }
           }}
