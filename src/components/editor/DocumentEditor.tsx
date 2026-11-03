@@ -1203,11 +1203,24 @@ export function DocumentEditor({
 
   const fontClass = fontFamily === "serif" ? "font-serif" : fontFamily === "mono" ? "font-mono" : "font-sans";
   const sizeClass = fontSize === "small" ? "text-xs" : "text-sm";
-  const containerWidth = layout === "full" ? "max-w-6xl w-full px-4 sm:px-10" : "max-w-3xl w-full px-4 sm:px-8";
+  const containerWidth = layout === "full" ? "max-w-6xl w-full px-6 sm:px-12 md:px-16" : "max-w-3xl w-full px-6 sm:px-12 md:px-16";
 
   return (
     <div
       onPaste={handleCanvasPaste}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && blocks.length > 0) {
+          const lastBlock = blocks[blocks.length - 1];
+          const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
+          if (lastEl) {
+            lastEl.focus();
+            const len = lastEl.value.length;
+            if ("setSelectionRange" in lastEl) {
+              lastEl.setSelectionRange(len, len);
+            }
+          }
+        }
+      }}
       className={`flex-1 flex flex-col h-full bg-white dark:bg-zinc-950 overflow-y-auto ${fontClass}`}
     >
       {/* Editor Top Bar: Responsive Single Bar on Mobile, Full Canvas Bar on Desktop */}
@@ -1313,12 +1326,12 @@ export function DocumentEditor({
             onClick={handleCopyEntireNote}
             title="Copy entire note canvas to clipboard (Ctrl+A then Ctrl+C)"
             aria-label="Copy Note"
-            className="p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 font-medium flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+            className="h-7 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
           >
             {copiedToast ? (
-              <Check className="w-3.5 h-3.5 text-emerald-500" />
+              <Check className="w-3 h-3 text-emerald-500" />
             ) : (
-              <Copy className="w-3.5 h-3.5 text-zinc-500" />
+              <Copy className="w-3 h-3 text-zinc-500" />
             )}
             <span className="hidden sm:inline">
               {copiedToast ? "Copied Note!" : "Copy Note"}
@@ -1331,9 +1344,9 @@ export function DocumentEditor({
             disabled={isFixingGrammar}
             title="Automatically detect and fix grammar, spelling, and punctuation errors"
             aria-label="Fix Grammar"
-            className="p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50 shadow-xs cursor-pointer"
+            className="h-7 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50 shadow-2xs cursor-pointer"
           >
-            <Wand2 className={`w-3.5 h-3.5 text-amber-500 ${isFixingGrammar ? "animate-spin" : ""}`} />
+            <Wand2 className={`w-3 h-3 text-amber-500 ${isFixingGrammar ? "animate-spin" : ""}`} />
             <span className="hidden sm:inline">{isFixingGrammar ? "Checking..." : "Fix Grammar"}</span>
           </button>
 
@@ -1342,9 +1355,9 @@ export function DocumentEditor({
             onClick={() => setSharePopoverOpen(true)}
             title="Share Document"
             aria-label="Share Document"
-            className="p-2 sm:px-3 sm:py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer relative"
+            className="h-7 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer relative"
           >
-            <Share2 className="w-3.5 h-3.5 text-zinc-500" />
+            <Share2 className="w-3 h-3 text-zinc-500" />
             <span className="hidden sm:inline">Share</span>
             {page?.secretToken && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Published to web" />
@@ -1357,9 +1370,9 @@ export function DocumentEditor({
               onClick={() => setPreferencesOpen(!preferencesOpen)}
               title="Document Preferences"
               aria-label="Document Preferences"
-              className="p-2 sm:p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors cursor-pointer"
+              className="h-7 w-7 flex items-center justify-center rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors cursor-pointer shadow-2xs"
             >
-              <MoreHorizontal className="w-4 h-4" />
+              <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
 
             {/* Click-outside backdrop to dismiss menu on tap anywhere */}
@@ -1663,7 +1676,20 @@ export function DocumentEditor({
 
       {/* Main Canvas Document Area */}
       <div
-        className={`${containerWidth} ${sizeClass} mx-auto py-8 sm:py-10 space-y-4 transition-all duration-200`}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && blocks.length > 0) {
+            const lastBlock = blocks[blocks.length - 1];
+            const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
+            if (lastEl) {
+              lastEl.focus();
+              const len = lastEl.value.length;
+              if ("setSelectionRange" in lastEl) {
+                lastEl.setSelectionRange(len, len);
+              }
+            }
+          }
+        }}
+        className={`${containerWidth} ${sizeClass} mx-auto pt-8 sm:pt-10 pb-[80vh] space-y-4 transition-all duration-200 min-h-screen cursor-text`}
       >
         {/* Document Title Input */}
         <textarea
@@ -1762,31 +1788,33 @@ export function DocumentEditor({
                 }`}
               >
                 {/* Block Action Handles */}
-                <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -left-16 top-1.5 flex items-center gap-0.5 z-10 select-none bg-white/90 dark:bg-zinc-900/90 backdrop-blur-xs p-0.5 rounded-md border border-zinc-200/60 dark:border-zinc-800/60 shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setSlashMenuIndex(slashMenuIndex === idx ? null : idx)}
-                    title="Add block below"
-                    className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopySingleBlock(block)}
-                    title="Copy this block"
-                    className="p-1 rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeBlock(block.id)}
-                    title="Delete block"
-                    className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute right-full top-1 pr-2 flex items-center z-10 select-none pointer-events-none group-hover:pointer-events-auto">
+                  <div className="flex items-center gap-0.5 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xs p-0.5 rounded-md border border-zinc-200/80 dark:border-zinc-800/80 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setSlashMenuIndex(slashMenuIndex === idx ? null : idx)}
+                      title="Add block below"
+                      className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopySingleBlock(block)}
+                      title="Copy this block"
+                      className="p-1 rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeBlock(block.id)}
+                      title="Delete block"
+                      className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
               {/* Block Content by Type */}
