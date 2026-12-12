@@ -22,7 +22,10 @@ export default async function SharedDocPage({ params }: SharedPageProps) {
     return notFound();
   }
 
-  const blocks = (page.content as any)?.blocks || [];
+  const content = (page.content as any) || {};
+  const blocks = content.blocks || [];
+  const coverUrl: string | null = content.coverUrl || null;
+  const coverPosition: number = typeof content.coverPosition === "number" ? content.coverPosition : 50;
 
   return (
     <div className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 antialiased selection:bg-zinc-200 dark:selection:bg-zinc-800 flex flex-col">
@@ -54,8 +57,30 @@ export default async function SharedDocPage({ params }: SharedPageProps) {
         </div>
       </header>
 
+      {/* Optional Notion-Style Cover Banner */}
+      {coverUrl && (
+        <div className="w-full h-40 sm:h-52 shrink-0 overflow-hidden border-b border-zinc-200/60 dark:border-zinc-800/60 bg-zinc-100 dark:bg-zinc-900">
+          {coverUrl.startsWith("gradient:") ? (
+            <div className="w-full h-full" style={{ background: coverUrl.replace("gradient:", "") }} />
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={coverUrl}
+              alt="Page cover"
+              className="w-full h-full object-cover"
+              style={{ objectPosition: `center ${coverPosition}%` }}
+            />
+          )}
+        </div>
+      )}
+
       {/* Main Content Article */}
-      <main className="max-w-3xl w-full mx-auto px-4 sm:px-8 py-8 sm:py-12 flex-1">
+      <main className={`max-w-3xl w-full mx-auto px-4 sm:px-8 ${coverUrl ? "py-6 sm:py-8" : "py-8 sm:py-12"} flex-1`}>
+        {page.icon && (
+          <div className={`text-5xl sm:text-6xl leading-none mb-3 select-none ${coverUrl ? "-mt-14 sm:-mt-16" : ""}`}>
+            {page.icon}
+          </div>
+        )}
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-zinc-400 mb-3">
           {page.isDiary ? (
             <>

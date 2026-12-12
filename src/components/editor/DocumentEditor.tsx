@@ -33,6 +33,10 @@ import {
   BookOpen,
   Search,
   Copy,
+  Smile,
+  ImagePlus,
+  Link as LinkIcon,
+  Maximize2,
 } from "lucide-react";
 import { SharePopover } from "./SharePopover";
 import { autoCorrectOnInput } from "@/lib/autocorrect";
@@ -55,9 +59,31 @@ interface BlockItem {
   level?: number;
   text?: string;
   url?: string;
+  width?: "sm" | "md" | "full";
   checked?: boolean;
   taskId?: string;
 }
+
+const COVER_PRESETS: { id: string; label: string; value: string }[] = [
+  { id: "aurora", label: "Aurora", value: "gradient:linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%)" },
+  { id: "ocean", label: "Ocean", value: "gradient:linear-gradient(135deg, #0ea5e9 0%, #2563eb 50%, #1e3a8a 100%)" },
+  { id: "sunset", label: "Sunset", value: "gradient:linear-gradient(135deg, #f97316 0%, #ef4444 50%, #db2777 100%)" },
+  { id: "forest", label: "Forest", value: "gradient:linear-gradient(135deg, #10b981 0%, #059669 50%, #064e3b 100%)" },
+  { id: "midnight", label: "Midnight", value: "gradient:linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%)" },
+  { id: "amber", label: "Warm Sand", value: "gradient:linear-gradient(135deg, #fbbf24 0%, #f59e0b 50%, #b45309 100%)" },
+  { id: "lavender", label: "Lavender", value: "gradient:linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 50%, #a5b4fc 100%)" },
+  { id: "rose", label: "Blush", value: "gradient:linear-gradient(135deg, #ffe4e6 0%, #fecdd3 50%, #fda4af 100%)" },
+  { id: "obsidian", label: "Obsidian", value: "gradient:radial-gradient(circle at 20% 30%, #3b82f6 0%, #111827 55%, #09090b 100%)" },
+  { id: "mint", label: "Mint Breeze", value: "gradient:linear-gradient(135deg, #ccfbf1 0%, #99f6e4 50%, #2dd4bf 100%)" },
+  { id: "terracotta", label: "Terracotta", value: "gradient:linear-gradient(135deg, #fed7aa 0%, #fb923c 50%, #9a3412 100%)" },
+  { id: "plum", label: "Deep Plum", value: "gradient:linear-gradient(135deg, #4c1d95 0%, #701a75 50%, #1f2937 100%)" },
+];
+
+const ICON_PRESETS = [
+  "📝", "📘", "🚀", "💡", "🎯", "📌", "🔥", "⚡",
+  "✨", "🧠", "📅", "✅", "🛠️", "🎨", "📊", "🔐",
+  "🌍", "💬", "📂", "🏆", "🌱", "⭐", "❤️", "🎧",
+];
 
 function escapeHtml(str: string): string {
   return str
@@ -252,6 +278,26 @@ export function DocumentEditor({
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
   const [secretToken, setSecretToken] = useState<string | null>(null);
   const [slashMenuIndex, setSlashMenuIndex] = useState<number | null>(null);
+  const [slashQuery, setSlashQuery] = useState("");
+
+  // Notion-style Cover Banner & Page Icon State
+  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [coverPosition, setCoverPosition] = useState<number>(50);
+  const [pageIcon, setPageIcon] = useState<string | null>(null);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [coverPickerTab, setCoverPickerTab] = useState<"gallery" | "upload" | "link">("gallery");
+  const [coverLinkInput, setCoverLinkInput] = useState("");
+  const [isRepositioningCover, setIsRepositioningCover] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [isCanvasDragOver, setIsCanvasDragOver] = useState(false);
+
+  const coverUrlRef = useRef<string | null>(null);
+  coverUrlRef.current = coverUrl;
+  const coverPositionRef = useRef<number>(50);
+  coverPositionRef.current = coverPosition;
+  const pageIconRef = useRef<string | null>(null);
+  pageIconRef.current = pageIcon;
 
   // Book Note Sheets / Pages State (multi-page notes with book-like navigation)
   const [sheets, setSheets] = useState<NoteSheet[]>([{ id: "sheet-1", blocks: [] }]);
@@ -345,6 +391,13 @@ export function DocumentEditor({
         setPage(p);
         setTitle(p.title);
         setSecretToken(p.secretToken || null);
+        setPageIcon(p.icon || null);
+        pageIconRef.current = p.icon || null;
+        setCoverUrl(p.content?.coverUrl || null);
+        coverUrlRef.current = p.content?.coverUrl || null;
+        const pos = typeof p.content?.coverPosition === "number" ? p.content.coverPosition : 50;
+        setCoverPosition(pos);
+        coverPositionRef.current = pos;
         if (p.layout) setLayout(p.layout as any);
         if (p.fontFamily) setFontFamily(p.fontFamily as any);
         if (p.fontSize) setFontSize(p.fontSize as any);
@@ -588,7 +641,12 @@ export function DocumentEditor({
       updatedBlocks: BlockItem[],
       currentToken: string | null,
       customSheets?: NoteSheet[],
-      customSheetIndex?: number
+      customSheetIndex?: number,
+      overrides?: {
+        coverUrl?: string | null;
+        coverPosition?: number;
+        icon?: string | null;
+      }
     ) => {
       if (!page) return;
 
@@ -607,15 +665,24 @@ export function DocumentEditor({
       sheetsRef.current = nextSheets;
       currentSheetIndexRef.current = activeIdx;
 
+      const nextCoverUrl = overrides?.coverUrl !== undefined ? overrides.coverUrl : coverUrlRef.current;
+      const nextCoverPos = overrides?.coverPosition !== undefined ? overrides.coverPosition : coverPositionRef.current;
+      const nextIcon = overrides?.icon !== undefined ? overrides.icon : pageIconRef.current;
+
+      const nextContent = {
+        blocks: updatedBlocks,
+        sheets: nextSheets,
+        currentSheetIndex: activeIdx,
+        coverUrl: nextCoverUrl,
+        coverPosition: nextCoverPos,
+      };
+
       const updatedPage: LocalPage = {
         ...page,
         title: updatedTitle,
+        icon: nextIcon,
         secretToken: currentToken,
-        content: {
-          blocks: updatedBlocks,
-          sheets: nextSheets,
-          currentSheetIndex: activeIdx,
-        },
+        content: nextContent,
         version: nextVersion,
         updatedAt: new Date(),
       };
@@ -623,11 +690,8 @@ export function DocumentEditor({
       await localDb.pages.put(updatedPage);
       await syncManager.queueMutation("page", page.id, "UPSERT", {
         title: updatedTitle,
-        content: {
-          blocks: updatedBlocks,
-          sheets: nextSheets,
-          currentSheetIndex: activeIdx,
-        },
+        icon: nextIcon,
+        content: nextContent,
         secretToken: currentToken,
         isPrivate: page.isPrivate,
         isLocked: page.isLocked,
@@ -636,6 +700,62 @@ export function DocumentEditor({
     },
     [page]
   );
+
+  const handleUpdateCover = (nextCover: string | null, nextPos?: number) => {
+    const pos = nextPos !== undefined ? nextPos : coverPosition;
+    setCoverUrl(nextCover);
+    coverUrlRef.current = nextCover;
+    setCoverPosition(pos);
+    coverPositionRef.current = pos;
+    saveContent(title, blocks, secretToken, undefined, undefined, {
+      coverUrl: nextCover,
+      coverPosition: pos,
+    });
+  };
+
+  const handleCoverFileUpload = (file: File) => {
+    if (!file.type.startsWith("image/")) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const dataUrl = e.target?.result as string;
+      if (!dataUrl) return;
+      const img = new (window as any).Image();
+      img.onload = () => {
+        let { width, height } = img;
+        const maxDim = 1800;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, width, height);
+            handleUpdateCover(canvas.toDataURL("image/jpeg", 0.85), 50);
+            setCoverPickerOpen(false);
+            return;
+          }
+        }
+        handleUpdateCover(dataUrl, 50);
+        setCoverPickerOpen(false);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUpdateIcon = (nextIcon: string | null) => {
+    setPageIcon(nextIcon);
+    pageIconRef.current = nextIcon;
+    setIconPickerOpen(false);
+    saveContent(title, blocks, secretToken, undefined, undefined, { icon: nextIcon });
+  };
 
   // Word-like viewport boundary check: only scroll if typing at the very bottom edge (~2cm / 75px)
   const ensureBlockVisible = useCallback((el: HTMLElement) => {
@@ -681,6 +801,7 @@ export function DocumentEditor({
     }
     setTimeout(() => {
       const el = document.getElementById(`block-input-${newSheet.blocks[0].id}`);
+      if (el) el.focus();
       if (el) {
         el.focus({ preventScroll: true });
         ensureBlockVisible(el);
@@ -762,17 +883,50 @@ export function DocumentEditor({
   };
 
   const handleBlockTextChange = (id: string, text: string) => {
+    const idx = blocks.findIndex((b) => b.id === id);
+
     // Check for /task slash command typed directly into block
     if (text.trim() === "/task") {
       const updated = blocks.map((b) => (b.id === id ? { ...b, type: "task" as const, text: "" } : b));
       setBlocks(updated);
+      setSlashMenuIndex(null);
+      setSlashQuery("");
       setActiveTaskPickerBlockId(id);
       scheduleSave(title, updated);
       return;
     }
 
+    // Check for /image or /picture slash command typed directly into block
+    if (text.trim() === "/image" || text.trim() === "/picture") {
+      const updated = blocks.map((b) => (b.id === id ? { ...b, type: "image" as const, text: "" } : b));
+      setBlocks(updated);
+      setSlashMenuIndex(null);
+      setSlashQuery("");
+      scheduleSave(title, updated);
+      return;
+    }
+
+    // Open Notion-style slash command menu when typing "/" at start of block
+    const currentBlock = blocks[idx];
+    if (
+      idx !== -1 &&
+      currentBlock &&
+      currentBlock.type !== "image" &&
+      currentBlock.type !== "task" &&
+      text.startsWith("/") &&
+      !text.includes(" ") &&
+      !text.includes("\n") &&
+      text.length <= 16
+    ) {
+      setSlashMenuIndex(idx);
+      setSlashQuery(text.slice(1).toLowerCase());
+    } else if (slashMenuIndex === idx) {
+      setSlashMenuIndex(null);
+      setSlashQuery("");
+    }
+
     let finalText = text;
-    if (autoCorrectEnabled) {
+    if (autoCorrectEnabled && !text.startsWith("/")) {
       const res = autoCorrectOnInput(text);
       if (res.corrected) {
         finalText = res.text;
@@ -781,6 +935,12 @@ export function DocumentEditor({
     const updated = blocks.map((b) => (b.id === id ? { ...b, text: finalText } : b));
     setBlocks(updated);
     scheduleSave(title, updated);
+  };
+
+  const handleUpdateImageWidth = (id: string, width: "sm" | "md" | "full") => {
+    const updated = blocks.map((b) => (b.id === id ? { ...b, width } : b));
+    setBlocks(updated);
+    saveContent(title, updated, secretToken);
   };
 
   const handleFixDocumentGrammar = async () => {
@@ -1126,6 +1286,7 @@ export function DocumentEditor({
           const targetBlock = blocks[targetIndex];
           if (targetBlock) {
             const el = document.getElementById(`block-input-${targetBlock.id}`);
+            if (el) el.focus();
             if (el) {
               el.focus({ preventScroll: true });
               ensureBlockVisible(el);
@@ -1236,6 +1397,7 @@ export function DocumentEditor({
 
       setTimeout(() => {
         const el = document.getElementById(`block-input-${newBlock.id}`);
+        if (el) el.focus();
         if (el) {
           el.focus({ preventScroll: true });
           ensureBlockVisible(el);
@@ -1256,6 +1418,7 @@ export function DocumentEditor({
           setTimeout(() => {
             const el = document.getElementById(`block-input-${prevBlock.id}`) as HTMLInputElement | HTMLTextAreaElement | null;
             if (el) {
+              el.focus();
               el.focus({ preventScroll: true });
               const len = el.value.length;
               if ("setSelectionRange" in el) {
@@ -1297,6 +1460,33 @@ export function DocumentEditor({
   };
 
   const addBlock = (type: BlockItem["type"], level = 1, afterIndex?: number) => {
+    // If triggered via typing "/" inside an existing block, convert that block instead of inserting below
+    if (afterIndex !== undefined && blocks[afterIndex]?.text?.startsWith("/")) {
+      const targetBlock = blocks[afterIndex];
+      const updated = blocks.map((b, i) =>
+        i === afterIndex
+          ? { ...b, type, level, text: "", checked: false }
+          : b
+      );
+      setBlocks(updated);
+      setSlashMenuIndex(null);
+      setSlashQuery("");
+      if (type === "task") {
+        setActiveTaskPickerBlockId(targetBlock.id);
+      }
+      saveContent(title, updated, secretToken);
+      if (type !== "task" && type !== "image" && type !== "divider") {
+        setTimeout(() => {
+          const el = document.getElementById(`block-input-${targetBlock.id}`);
+          if (el) {
+            el.focus({ preventScroll: true });
+            ensureBlockVisible(el);
+          }
+        }, 20);
+      }
+      return;
+    }
+
     const newId = `b_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const newBlock: BlockItem = {
       id: newId,
@@ -1315,12 +1505,13 @@ export function DocumentEditor({
 
     setBlocks(updated);
     setSlashMenuIndex(null);
+    setSlashQuery("");
     if (type === "task") {
       setActiveTaskPickerBlockId(newId);
     }
     saveContent(title, updated, secretToken);
 
-    if (type !== "task") {
+    if (type !== "task" && type !== "image" && type !== "divider") {
       setTimeout(() => {
         const el = document.getElementById(`block-input-${newBlock.id}`);
         if (el) {
@@ -1412,6 +1603,26 @@ export function DocumentEditor({
     <div
       ref={canvasScrollRef}
       onPaste={handleCanvasPaste}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          setIsCanvasDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsCanvasDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        setIsCanvasDragOver(false);
+        const files = e.dataTransfer?.files;
+        if (files && files.length > 0 && files[0].type.startsWith("image/")) {
+          e.preventDefault();
+          handleImageUpload(files[0]);
+          showToast("Added image to note");
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget && blocks.length > 0) {
           const lastBlock = blocks[blocks.length - 1];
@@ -1426,8 +1637,17 @@ export function DocumentEditor({
           }
         }
       }}
-      className={`flex-1 flex flex-col h-full bg-white dark:bg-zinc-950 overflow-y-auto ${fontClass}`}
+      className={`relative flex-1 flex flex-col h-full bg-white dark:bg-zinc-950 overflow-y-auto ${fontClass}`}
     >
+      {/* Canvas-wide Image Drag & Drop Overlay */}
+      {isCanvasDragOver && (
+        <div className="fixed inset-0 z-50 pointer-events-none bg-blue-500/10 backdrop-blur-[1px] border-2 border-dashed border-blue-500 flex items-center justify-center">
+          <div className="bg-white dark:bg-zinc-900 px-5 py-3 rounded-xl shadow-xl border border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5 text-sm font-semibold text-blue-600 dark:text-blue-400">
+            <ImagePlus className="w-5 h-5" />
+            <span>Drop image anywhere to add to note</span>
+          </div>
+        </div>
+      )}
       {/* Editor Top Bar: Responsive Single Bar on Mobile, Full Canvas Bar on Desktop */}
       <div className="sticky top-0 z-20 px-3 sm:px-8 py-2 sm:py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs text-zinc-400 min-w-0 flex-1">
@@ -1934,6 +2154,91 @@ export function DocumentEditor({
         </div>
       </div>
 
+      {/* Notion-Style Full-Bleed Page Cover / Banner */}
+      {coverUrl && (
+        <div className="relative w-full h-40 sm:h-52 shrink-0 group/cover bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200/60 dark:border-zinc-800/60 select-none">
+          {coverUrl.startsWith("gradient:") ? (
+            <div
+              className="w-full h-full"
+              style={{ background: coverUrl.replace("gradient:", "") }}
+            />
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={coverUrl}
+              alt="Page cover"
+              className="w-full h-full object-cover transition-all duration-150"
+              style={{ objectPosition: `center ${coverPosition}%` }}
+            />
+          )}
+
+          {/* Reposition Bar */}
+          {isRepositioningCover && !coverUrl.startsWith("gradient:") && (
+            <div className="absolute inset-x-0 bottom-3 flex items-center justify-center z-20 px-4">
+              <div className="bg-zinc-900/90 text-white px-3 py-1.5 rounded-lg shadow-xl backdrop-blur-md flex items-center gap-3 text-xs">
+                <span className="text-zinc-300 font-medium">Position</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={coverPosition}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setCoverPosition(val);
+                    coverPositionRef.current = val;
+                  }}
+                  className="w-28 accent-white cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRepositioningCover(false);
+                    handleUpdateCover(coverUrl, coverPosition);
+                  }}
+                  className="px-2 py-0.5 rounded bg-white text-zinc-900 font-semibold hover:bg-zinc-100 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Cover Controls (Bottom-Right) */}
+          {!isRepositioningCover && (
+            <div className="absolute bottom-2.5 right-3 sm:right-6 flex items-center gap-1.5 opacity-90 sm:opacity-0 sm:group-hover/cover:opacity-100 transition-opacity z-10">
+              <button
+                type="button"
+                onClick={() => setCoverPickerOpen(!coverPickerOpen)}
+                className="px-2.5 py-1 rounded-md bg-white/90 dark:bg-zinc-900/90 hover:bg-white dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-[11px] font-medium shadow-sm border border-zinc-200/80 dark:border-zinc-700/80 backdrop-blur-xs cursor-pointer"
+              >
+                Change cover
+              </button>
+              {!coverUrl.startsWith("gradient:") && (
+                <button
+                  type="button"
+                  onClick={() => setIsRepositioningCover(true)}
+                  className="px-2.5 py-1 rounded-md bg-white/90 dark:bg-zinc-900/90 hover:bg-white dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-[11px] font-medium shadow-sm border border-zinc-200/80 dark:border-zinc-700/80 backdrop-blur-xs cursor-pointer"
+                >
+                  Reposition
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCoverPickerOpen(false);
+                  setIsRepositioningCover(false);
+                  handleUpdateCover(null);
+                }}
+                className="px-2 py-1 rounded-md bg-white/90 dark:bg-zinc-900/90 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-zinc-600 dark:text-zinc-300 hover:text-rose-600 text-[11px] font-medium shadow-sm border border-zinc-200/80 dark:border-zinc-700/80 backdrop-blur-xs cursor-pointer"
+                title="Remove cover"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main Canvas Document Area */}
       <div
         onClick={(e) => {
@@ -1950,8 +2255,206 @@ export function DocumentEditor({
             }
           }
         }}
-        className={`${containerWidth} ${sizeClass} mx-auto pt-8 sm:pt-10 space-y-4 transition-all duration-200 min-h-screen cursor-text`}
+        className={`${containerWidth} ${sizeClass} mx-auto ${coverUrl ? "pt-5 sm:pt-6" : "pt-8 sm:pt-10"} space-y-4 transition-all duration-200 min-h-screen cursor-text`}
       >
+        {/* Notion-Style Page Icon & Header Controls (Add icon / Add cover) */}
+        <div className="group/header relative">
+          {/* Page Emoji Icon */}
+          {pageIcon && (
+            <div className={`relative inline-block ${coverUrl ? "-mt-14 sm:-mt-16 mb-2" : "mb-2"}`}>
+              <button
+                type="button"
+                onClick={() => setIconPickerOpen(!iconPickerOpen)}
+                title="Change page icon"
+                className="text-5xl sm:text-6xl leading-none p-1.5 rounded-xl hover:bg-zinc-100/80 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer select-none drop-shadow-xs"
+              >
+                {pageIcon}
+              </button>
+            </div>
+          )}
+
+          {/* Subtle Notion Hover Controls: Add icon / Add cover */}
+          <div
+            className={`flex items-center gap-1.5 mb-2 transition-opacity ${
+              !coverUrl || !pageIcon
+                ? "opacity-75 sm:opacity-0 sm:group-hover/header:opacity-100 focus-within:opacity-100"
+                : "hidden"
+            }`}
+          >
+            {!pageIcon && (
+              <button
+                type="button"
+                onClick={() => setIconPickerOpen(!iconPickerOpen)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer"
+              >
+                <Smile className="w-3.5 h-3.5" />
+                <span>Add icon</span>
+              </button>
+            )}
+            {!coverUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  const randomPreset = COVER_PRESETS[Math.floor(Math.random() * COVER_PRESETS.length)];
+                  handleUpdateCover(randomPreset.value, 50);
+                  setCoverPickerOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Add cover</span>
+              </button>
+            )}
+          </div>
+
+          {/* Icon Picker Popover */}
+          {iconPickerOpen && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setIconPickerOpen(false)} />
+              <div className="absolute left-0 top-full mt-1 z-40 w-64 p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Choose Icon</span>
+                  {pageIcon && (
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateIcon(null)}
+                      className="text-[11px] text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                  {ICON_PRESETS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => handleUpdateIcon(emoji)}
+                      className="h-9 w-9 flex items-center justify-center text-xl rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Cover / Banner Picker Popover */}
+          {coverPickerOpen && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setCoverPickerOpen(false)} />
+              <div className="absolute left-0 top-0 mt-1 z-40 w-80 sm:w-96 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden text-xs">
+                <div className="flex items-center justify-between px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
+                  <div className="flex items-center gap-1">
+                    {(["gallery", "upload", "link"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setCoverPickerTab(tab)}
+                        className={`px-2.5 py-1 rounded-md font-medium capitalize transition-colors cursor-pointer ${
+                          coverPickerTab === tab
+                            ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                            : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        {tab}
+                      </button>
+                    ))}
+                  </div>
+                  {coverUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateCover(null);
+                        setCoverPickerOpen(false);
+                      }}
+                      className="text-[11px] text-rose-500 hover:underline cursor-pointer font-medium"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-3">
+                  {coverPickerTab === "gallery" && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {COVER_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            handleUpdateCover(preset.value, 50);
+                            setCoverPickerOpen(false);
+                          }}
+                          title={preset.label}
+                          className={`group relative h-12 rounded-lg overflow-hidden border transition-all cursor-pointer ${
+                            coverUrl === preset.value
+                              ? "border-blue-500 ring-2 ring-blue-500/30"
+                              : "border-zinc-200 dark:border-zinc-800 hover:scale-[1.03]"
+                          }`}
+                        >
+                          <div className="w-full h-full" style={{ background: preset.value.replace("gradient:", "") }} />
+                          <span className="absolute inset-x-0 bottom-0 bg-black/45 text-white text-[10px] py-0.5 text-center opacity-0 group-hover:opacity-100 transition-opacity">
+                            {preset.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {coverPickerTab === "upload" && (
+                    <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 rounded-xl p-6 cursor-pointer transition-colors bg-zinc-50/50 dark:bg-zinc-950/40">
+                      <Upload className="w-5 h-5 text-zinc-400" />
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">Choose an image from your device</span>
+                      <span className="text-[11px] text-zinc-400">PNG, JPG, WebP (auto-optimized)</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.[0]) {
+                            handleCoverFileUpload(e.target.files[0]);
+                          }
+                        }}
+                      />
+                    </label>
+                  )}
+
+                  {coverPickerTab === "link" && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={coverLinkInput}
+                          onChange={(e) => setCoverLinkInput(e.target.value)}
+                          placeholder="Paste an image URL (https://...)..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={!coverLinkInput.trim()}
+                          onClick={() => {
+                            if (coverLinkInput.trim()) {
+                              handleUpdateCover(coverLinkInput.trim(), 50);
+                              setCoverLinkInput("");
+                              setCoverPickerOpen(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Submit
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-zinc-400">Works with any direct image URL from the web.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
         {/* Document Title Input */}
         <textarea
           id="doc-title-input"
@@ -1978,6 +2481,7 @@ export function DocumentEditor({
               e.preventDefault();
               if (blocks.length > 0) {
                 const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
+                if (firstBlockEl) firstBlockEl.focus();
                 if (firstBlockEl) {
                   firstBlockEl.focus({ preventScroll: true });
                   ensureBlockVisible(firstBlockEl);
@@ -1990,6 +2494,7 @@ export function DocumentEditor({
               if (target.selectionEnd === target.value.length) {
                 e.preventDefault();
                 const firstBlockEl = document.getElementById(`block-input-${blocks[0].id}`);
+                if (firstBlockEl) firstBlockEl.focus();
                 if (firstBlockEl) {
                   firstBlockEl.focus({ preventScroll: true });
                   ensureBlockVisible(firstBlockEl);
@@ -2509,7 +3014,7 @@ export function DocumentEditor({
                         <div className="flex flex-col sm:flex-row items-center gap-2">
                           <label className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90 cursor-pointer flex items-center gap-1.5 shadow-xs">
                             <Upload className="w-3.5 h-3.5" />
-                            <span>Upload Picture</span>
+                            <span>Upload Image</span>
                             <input
                               type="file"
                               accept="image/*"
@@ -2521,15 +3026,19 @@ export function DocumentEditor({
                               }}
                             />
                           </label>
-                          <span className="text-[11px] text-zinc-400">or paste from clipboard / enter web URL</span>
+                          <span className="text-[11px] text-zinc-400">or drag &amp; drop, Ctrl+V paste, or embed link</span>
                         </div>
                         <div className="flex items-center gap-2 w-full max-w-sm mt-1">
-                          <input
-                            type="url"
-                            value={block.text || ""}
-                            onChange={(e) => handleBlockTextChange(block.id, e.target.value)}
-                            className="flex-1 text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none"
-                          />
+                          <div className="relative flex-1">
+                            <LinkIcon className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+                            <input
+                              type="url"
+                              value={block.text || ""}
+                              onChange={(e) => handleBlockTextChange(block.id, e.target.value)}
+                              placeholder="Paste image link (https://...)..."
+                              className="w-full text-xs pl-8 pr-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() => {
@@ -2545,16 +3054,50 @@ export function DocumentEditor({
                         </div>
                       </div>
                     ) : (
-                      <div className="group/img relative rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
+                      <div
+                        className={`group/img relative rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 mx-auto transition-all ${
+                          block.width === "sm"
+                            ? "max-w-sm"
+                            : block.width === "md"
+                            ? "max-w-xl"
+                            : "w-full"
+                        }`}
+                      >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={block.url}
                           alt={block.text || "Attached Picture"}
-                          className="w-full max-h-[600px] object-contain rounded-2xl"
+                          onClick={() => setPreviewImageUrl(block.url || null)}
+                          className="w-full max-h-[600px] object-contain cursor-zoom-in"
                           loading="lazy"
                         />
-                        <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1.5 bg-black/75 backdrop-blur-xs p-1 rounded-lg">
-                          <label className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer" title="Replace picture">
+                        <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1 bg-black/75 backdrop-blur-xs p-1 rounded-lg">
+                          {/* Width Sizing Controls (Notion-style S / M / Full) */}
+                          {(["sm", "md", "full"] as const).map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => handleUpdateImageWidth(block.id, sz)}
+                              title={sz === "sm" ? "Small width" : sz === "md" ? "Medium width" : "Full width"}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase cursor-pointer transition-colors ${
+                                (block.width || "full") === sz
+                                  ? "bg-white text-zinc-900"
+                                  : "text-zinc-300 hover:text-white hover:bg-white/10"
+                              }`}
+                            >
+                              {sz === "full" ? "100%" : sz}
+                            </button>
+                          ))}
+                          <div className="w-px h-3.5 bg-white/20 mx-0.5" />
+                          <button
+                            type="button"
+                            onClick={() => setPreviewImageUrl(block.url || null)}
+                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                            title="View full size"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                          <label className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer" title="Replace image">
                             <Upload className="w-3.5 h-3.5" />
                             <input
                               type="file"
@@ -2571,7 +3114,7 @@ export function DocumentEditor({
                             type="button"
                             onClick={() => removeBlock(block.id)}
                             className="p-1 rounded text-zinc-300 hover:text-rose-400 hover:bg-white/10 cursor-pointer"
-                            title="Delete picture"
+                            title="Delete image"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2581,7 +3124,8 @@ export function DocumentEditor({
                             type="text"
                             value={block.text || ""}
                             onChange={(e) => handleBlockTextChange(block.id, e.target.value)}
-                            className="w-full text-center text-xs text-zinc-500 dark:text-zinc-400 bg-transparent outline-none italic"
+                            placeholder="Write a caption..."
+                            className="w-full text-center text-xs text-zinc-500 dark:text-zinc-400 bg-transparent outline-none italic placeholder:text-zinc-400/60"
                           />
                         </div>
                       </div>
@@ -2596,84 +3140,36 @@ export function DocumentEditor({
 
               {/* Slash Command Quick Popup */}
               {slashMenuIndex === idx && (
-                <div className="absolute left-6 top-8 z-30 w-56 p-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-0.5 animate-in fade-in duration-100">
-                  <button
-                    onClick={() => addBlock("paragraph", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Text Paragraph</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("task", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-blue-600 dark:text-blue-400 font-medium"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-blue-500" />
-                    <span>Project Task Ticket (/task)</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("heading", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Heading1 className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Heading 1</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("heading", 2, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Heading2 className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Heading 2</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("check", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>To-do List</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("bullet", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <List className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Bullet List</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("callout", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Info className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Callout Box</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("quote", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Quote className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Quote</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("code", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Code className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Code Snippet</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("image", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Picture / Image</span>
-                  </button>
-                  <button
-                    onClick={() => addBlock("divider", 1, idx)}
-                    className="w-full px-2.5 py-1.5 text-xs text-left rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 text-zinc-700 dark:text-zinc-300"
-                  >
-                    <Divide className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Divider</span>
-                  </button>
+                <div className="absolute left-6 top-8 z-30 w-60 p-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-0.5 animate-in fade-in duration-100">
+                  {[
+                    { type: "paragraph" as const, level: 1, label: "Text Paragraph", keywords: "text paragraph p", icon: <FileText className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "image" as const, level: 1, label: "Image / Picture (/image)", keywords: "image picture photo img upload", icon: <ImageIcon className="w-3.5 h-3.5 text-emerald-500" /> },
+                    { type: "task" as const, level: 1, label: "Project Task Ticket (/task)", keywords: "task ticket project", icon: <CheckSquare className="w-3.5 h-3.5 text-blue-500" />, highlight: "text-blue-600 dark:text-blue-400 font-medium" },
+                    { type: "heading" as const, level: 1, label: "Heading 1", keywords: "h1 heading 1 title", icon: <Heading1 className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "heading" as const, level: 2, label: "Heading 2", keywords: "h2 heading 2 subtitle", icon: <Heading2 className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "check" as const, level: 1, label: "To-do List", keywords: "todo check checkbox list", icon: <CheckSquare className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "bullet" as const, level: 1, label: "Bullet List", keywords: "bullet list ul", icon: <List className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "callout" as const, level: 1, label: "Callout Box", keywords: "callout info box note", icon: <Info className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "quote" as const, level: 1, label: "Quote", keywords: "quote blockquote", icon: <Quote className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "code" as const, level: 1, label: "Code Snippet", keywords: "code snippet pre", icon: <Code className="w-3.5 h-3.5 text-zinc-400" /> },
+                    { type: "divider" as const, level: 1, label: "Divider", keywords: "divider hr line separator", icon: <Divide className="w-3.5 h-3.5 text-zinc-400" /> },
+                  ]
+                    .filter((item) => {
+                      if (!slashQuery) return true;
+                      return item.label.toLowerCase().includes(slashQuery) || item.keywords.includes(slashQuery);
+                    })
+                    .map((item) => (
+                      <button
+                        key={`${item.type}-${item.level}`}
+                        onClick={() => addBlock(item.type, item.level, idx)}
+                        className={`w-full px-2.5 py-1.5 text-xs text-left rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2 cursor-pointer ${
+                          item.highlight || "text-zinc-700 dark:text-zinc-300"
+                        }`}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
                 </div>
               )}
             </div>
@@ -2706,6 +3202,49 @@ export function DocumentEditor({
           </button>
         </div>
 
+        {/* Bottom Page Turn Controls (Book-like navigation) */}
+        <div className="pt-6 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrevSheet}
+              disabled={currentSheetIndex === 0}
+              className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Previous Page</span>
+            </button>
+
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 px-1">
+              Page {currentSheetIndex + 1} of {sheets.length}
+            </span>
+
+            {currentSheetIndex < sheets.length - 1 ? (
+              <button
+                type="button"
+                onClick={handleNextSheet}
+                className="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 text-zinc-600 dark:text-zinc-400 flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <span>Next Page</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAddSheet}
+                className="text-xs px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 font-medium flex items-center gap-1 transition-colors cursor-pointer shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Page ({sheets.length + 1})</span>
+              </button>
+            )}
+          </div>
+
+          <span className="text-[11px] text-zinc-400">
+            {blocks.length} block{blocks.length === 1 ? "" : "s"} on this page
+          </span>
+        </div>
+
         {/* Dedicated Overscroll Spacer for Typewriter / Infinite Scroll Past Bottom Line */}
         <div
           onClick={() => {
@@ -2713,6 +3252,7 @@ export function DocumentEditor({
               const lastBlock = blocks[blocks.length - 1];
               const lastEl = document.getElementById(`block-input-${lastBlock.id}`) as HTMLTextAreaElement | HTMLInputElement | null;
               if (lastEl) {
+                lastEl.focus();
                 lastEl.focus({ preventScroll: true });
                 const len = lastEl.value.length;
                 if ("setSelectionRange" in lastEl) {
@@ -2811,6 +3351,30 @@ export function DocumentEditor({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Full-Screen Image Lightbox Preview */}
+      {previewImageUrl && (
+        <div
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8 animate-in fade-in duration-150"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImageUrl(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+            title="Close preview"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={previewImageUrl}
+            alt="Full size preview"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
+          />
         </div>
       )}
 
