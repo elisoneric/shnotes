@@ -53,6 +53,23 @@ export interface NoteSheet {
   blocks: BlockItem[];
 }
 
+interface GrammarIssue {
+  id: string;
+  targetType: "title" | "block";
+  blockId?: string;
+  blockIndex?: number;
+  offset: number;
+  length: number;
+  original: string;
+  suggestions: string[];
+  message: string;
+  contextBefore: string;
+  contextAfter: string;
+  ruleType: "spelling" | "grammar";
+}
+
+const IGNORED_WORDS_STORAGE_KEY = "shnotes_ignored_grammar_words";
+
 interface BlockItem {
   id: string;
   type: "paragraph" | "heading" | "bullet" | "check" | "quote" | "code" | "callout" | "divider" | "image" | "task";
@@ -315,6 +332,21 @@ export function DocumentEditor({
   const [autoCorrectEnabled, setAutoCorrectEnabled] = useState(true);
   const [isFixingGrammar, setIsFixingGrammar] = useState(false);
   const [grammarStatus, setGrammarStatus] = useState<string | null>(null);
+  const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[]>([]);
+  const [grammarDrawerOpen, setGrammarDrawerOpen] = useState(false);
+  const [ignoredWordsForever, setIgnoredWordsForever] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    try {
+      const raw = localStorage.getItem(IGNORED_WORDS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map((w) => String(w).toLowerCase()));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return new Set();
+  });
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [sharePopoverOpen, setSharePopoverOpen] = useState(false);
 
@@ -871,15 +903,8 @@ export function DocumentEditor({
   };
 
   const handleTitleChange = (val: string) => {
-    let finalVal = val;
-    if (autoCorrectEnabled) {
-      const res = autoCorrectOnInput(val);
-      if (res.corrected) {
-        finalVal = res.text;
-      }
-    }
-    setTitle(finalVal);
-    scheduleSave(finalVal, blocks);
+    setTitle(val);
+    scheduleSave(val, blocks);
   };
 
   const handleBlockTextChange = (id: string, text: string) => {
@@ -943,16 +968,17 @@ export function DocumentEditor({
     saveContent(title, updated, secretToken);
   };
 
-  const handleFixDocumentGrammar = async () => {
+  const handleInspectGrammar = async () => {
     if (isFixingGrammar) return;
     setIsFixingGrammar(true);
-    setGrammarStatus("Checking grammar & spelling...");
+    setGrammarStatus("Checking spelling & grammar...");
 
     try {
       const res = await fetch("/api/grammar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          inspect: true,
           title,
           blocks,
         }),
@@ -965,37 +991,18 @@ export function DocumentEditor({
       }
 
       const data = await res.json();
-      if (data.totalChanges > 0) {
-        const nextTitle = data.title || title;
-        const nextBlocks = Array.isArray(data.blocks) ? data.blocks : blocks;
-        setTitle(nextTitle);
-        setBlocks(nextBlocks);
+      const rawIssues: GrammarIssue[] = Array.isArray(data.issues) ? data.issues : [];
+      const filtered = rawIssues.filter(
+        (iss) => !ignoredWordsForever.has(iss.original.trim().toLowerCase())
+      );
 
-        if (page) {
-          const updatedPage: LocalPage = {
-            ...page,
-            title: nextTitle,
-            content: { blocks: nextBlocks },
-            version: (page.version || 1) + 1,
-            updatedAt: new Date(),
-          };
-          setPage(updatedPage);
-          await localDb.pages.put(updatedPage);
-          await syncManager.queueMutation("page", page.id, "UPSERT", {
-            title: nextTitle,
-            content: { blocks: nextBlocks },
-            layout,
-            fontFamily,
-            fontSize,
-            secretToken,
-            isPrivate: page.isPrivate,
-            isLocked: page.isLocked,
-            workspaceId: page.workspaceId,
-          });
-        }
-        setGrammarStatus(`Fixed ${data.totalChanges} issue${data.totalChanges === 1 ? "" : "s"}`);
+      setGrammarIssues(filtered);
+      setGrammarDrawerOpen(true);
+
+      if (filtered.length > 0) {
+        setGrammarStatus(`${filtered.length} suggestion${filtered.length === 1 ? "" : "s"}`);
       } else {
-        setGrammarStatus("Spelling & grammar are clean");
+        setGrammarStatus("No issues found");
       }
     } catch {
       setGrammarStatus("Grammar service unavailable");
@@ -1003,6 +1010,86 @@ export function DocumentEditor({
       setIsFixingGrammar(false);
       setTimeout(() => setGrammarStatus(null), 3500);
     }
+  };
+
+  const handleJumpToIssue = (issue: GrammarIssue) => {
+    const targetId = issue.targetType === "title" ? "doc-title-input" : `block-input-${issue.blockId}`;
+    const el = document.getElementById(targetId) as HTMLTextAreaElement | HTMLInputElement | null;
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus({ preventScroll: true });
+      if ("setSelectionRange" in el) {
+        try {
+          el.setSelectionRange(issue.offset, issue.offset + issue.length);
+        } catch {
+          // ignore range errors
+        }
+      }
+    }
+  };
+
+  const handleApplyGrammarFix = (issue: GrammarIssue, replacement: string) => {
+    const delta = replacement.length - issue.length;
+
+    if (issue.targetType === "title") {
+      const currentSlice = title.slice(issue.offset, issue.offset + issue.length);
+      let nextTitle = title;
+      if (currentSlice === issue.original) {
+        nextTitle = title.slice(0, issue.offset) + replacement + title.slice(issue.offset + issue.length);
+      } else {
+        nextTitle = title.replace(issue.original, replacement);
+      }
+      setTitle(nextTitle);
+      saveContent(nextTitle, blocks, secretToken);
+    } else if (issue.blockId) {
+      const nextBlocks = blocks.map((b) => {
+        if (b.id !== issue.blockId || !b.text) return b;
+        const currentSlice = b.text.slice(issue.offset, issue.offset + issue.length);
+        const updatedText =
+          currentSlice === issue.original
+            ? b.text.slice(0, issue.offset) + replacement + b.text.slice(issue.offset + issue.length)
+            : b.text.replace(issue.original, replacement);
+        return { ...b, text: updatedText };
+      });
+      setBlocks(nextBlocks);
+      saveContent(title, nextBlocks, secretToken);
+    }
+
+    // Remove applied issue and shift offsets for subsequent issues in the same target
+    setGrammarIssues((prev) =>
+      prev
+        .filter((item) => item.id !== issue.id)
+        .map((item) => {
+          const sameTarget =
+            item.targetType === issue.targetType &&
+            (issue.targetType === "title" || item.blockId === issue.blockId);
+          if (sameTarget && item.offset > issue.offset) {
+            return { ...item, offset: item.offset + delta };
+          }
+          return item;
+        })
+    );
+    showToast(`Replaced "${issue.original}" with "${replacement}"`);
+  };
+
+  const handleIgnoreGrammarOnce = (issueId: string) => {
+    setGrammarIssues((prev) => prev.filter((item) => item.id !== issueId));
+  };
+
+  const handleIgnoreGrammarForever = (word: string) => {
+    const normalized = word.trim().toLowerCase();
+    const nextSet = new Set(ignoredWordsForever);
+    nextSet.add(normalized);
+    setIgnoredWordsForever(nextSet);
+    try {
+      localStorage.setItem(IGNORED_WORDS_STORAGE_KEY, JSON.stringify(Array.from(nextSet)));
+    } catch {
+      // ignore storage errors
+    }
+    setGrammarIssues((prev) =>
+      prev.filter((item) => item.original.trim().toLowerCase() !== normalized)
+    );
+    showToast(`Ignored "${word}" forever`);
   };
 
   const handleToggleCheck = (id: string) => {
@@ -1818,16 +1905,34 @@ export function DocumentEditor({
             </span>
           </button>
 
-          {/* Fix Grammar & Spelling Button with distinct Wand2 icon */}
+          {/* Word-style Proofread / Spelling & Grammar Review Button */}
           <button
-            onClick={handleFixDocumentGrammar}
+            type="button"
+            onClick={() => {
+              if (grammarDrawerOpen) {
+                setGrammarDrawerOpen(false);
+              } else {
+                handleInspectGrammar();
+              }
+            }}
             disabled={isFixingGrammar}
-            title="Automatically detect and fix grammar, spelling, and punctuation errors"
-            aria-label="Fix Grammar"
-            className="h-7 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50 shadow-2xs cursor-pointer"
+            title="Review spelling & grammar suggestions (never auto-rewrites without your approval)"
+            aria-label="Proofread"
+            className={`h-7 px-2 sm:px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50 shadow-2xs cursor-pointer ${
+              grammarDrawerOpen
+                ? "border-amber-400 dark:border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+                : "border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200"
+            }`}
           >
-            <Wand2 className={`w-3 h-3 text-amber-500 ${isFixingGrammar ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">{isFixingGrammar ? "Checking..." : "Fix Grammar"}</span>
+            <CheckCheck className={`w-3 h-3 text-amber-500 ${isFixingGrammar ? "animate-pulse" : ""}`} />
+            <span className="hidden sm:inline">
+              {isFixingGrammar ? "Checking..." : "Proofread"}
+            </span>
+            {grammarDrawerOpen && grammarIssues.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                {grammarIssues.length}
+              </span>
+            )}
           </button>
 
           {/* Consolidated Share Button */}
@@ -3383,6 +3488,141 @@ export function DocumentEditor({
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
           />
+        </div>
+      )}
+
+      {/* Word-style Spelling & Grammar Review Drawer */}
+      {grammarDrawerOpen && (
+        <div className="fixed top-14 right-3 sm:right-6 z-40 w-[calc(100vw-1.5rem)] sm:w-96 max-h-[78vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-2xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+          <div className="px-4 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCheck className="w-4 h-4 text-amber-500 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                  Spelling &amp; Grammar Review
+                </h3>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {grammarIssues.length === 0
+                    ? "All clear — no issues remaining"
+                    : `${grammarIssues.length} suggestion${grammarIssues.length === 1 ? "" : "s"} to review`}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleInspectGrammar}
+                disabled={isFixingGrammar}
+                className="px-2 py-1 rounded-md text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                Re-check
+              </button>
+              <button
+                type="button"
+                onClick={() => setGrammarDrawerOpen(false)}
+                className="p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                title="Close"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+            {grammarIssues.length === 0 ? (
+              <div className="py-8 text-center space-y-2">
+                <div className="w-9 h-9 mx-auto rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-500">
+                  <Check className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Your document looks great!
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  {ignoredWordsForever.size > 0
+                    ? `${ignoredWordsForever.size} word${ignoredWordsForever.size === 1 ? "" : "s"} in your Ignore Forever dictionary.`
+                    : "Nothing flagged."}
+                </p>
+              </div>
+            ) : (
+              grammarIssues.map((issue) => (
+                <div
+                  key={issue.id}
+                  className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToIssue(issue)}
+                      className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      title="Jump to this location in note"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          issue.ruleType === "spelling" ? "bg-rose-500" : "bg-blue-500"
+                        }`}
+                      />
+                      <span>
+                        {issue.targetType === "title"
+                          ? "Title"
+                          : `Block ${(issue.blockIndex ?? 0) + 1}`}
+                      </span>
+                      <span className="text-zinc-400 font-normal normal-case">• Jump to</span>
+                    </button>
+                    <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
+                      {issue.ruleType}
+                    </span>
+                  </div>
+
+                  {/* Error in Context */}
+                  <div
+                    onClick={() => handleJumpToIssue(issue)}
+                    className="text-xs text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-2 border border-zinc-200/60 dark:border-zinc-800/60 leading-relaxed cursor-pointer"
+                  >
+                    <span className="text-zinc-400">
+                      {issue.contextBefore ? `...${issue.contextBefore}` : ""}
+                    </span>
+                    <span className="bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold underline decoration-wavy decoration-rose-500 px-0.5 rounded">
+                      {issue.original}
+                    </span>
+                    <span className="text-zinc-400">
+                      {issue.contextAfter ? `${issue.contextAfter}...` : ""}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{issue.message}</p>
+
+                  {/* Fix Suggestion Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {issue.suggestions.map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => handleApplyGrammarFix(issue, sug)}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
+                      >
+                        Fix → {sug}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => handleIgnoreGrammarOnce(issue.id)}
+                      className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer"
+                    >
+                      Ignore once
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleIgnoreGrammarForever(issue.original)}
+                      className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-[11px] font-medium transition-colors cursor-pointer"
+                      title={`Never flag "${issue.original}" again`}
+                    >
+                      Ignore forever
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 

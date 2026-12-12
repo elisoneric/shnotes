@@ -1,11 +1,133 @@
 import { NextResponse } from "next/server";
-import { fixFullTextRuleBased } from "@/lib/autocorrect";
+import { COMMON_TYPOS, fixFullTextRuleBased } from "@/lib/autocorrect";
 
 interface GrammarMatch {
   message: string;
   offset: number;
   length: number;
   replacement: string;
+}
+
+export interface GrammarInspectionIssue {
+  id: string;
+  targetType: "title" | "block";
+  blockId?: string;
+  blockIndex?: number;
+  offset: number;
+  length: number;
+  original: string;
+  suggestions: string[];
+  message: string;
+  contextBefore: string;
+  contextAfter: string;
+  ruleType: "spelling" | "grammar";
+}
+
+function inspectWithLocalRules(
+  text: string,
+  targetType: "title" | "block",
+  blockId?: string,
+  blockIndex?: number
+): GrammarInspectionIssue[] {
+  const issues: GrammarInspectionIssue[] = [];
+  if (!text || text.trim().length === 0) return issues;
+
+  const wordRegex = /\b[a-zA-Z']+\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = wordRegex.exec(text)) !== null) {
+    const word = match[0];
+    const lower = word.toLowerCase();
+    const suggestion = COMMON_TYPOS[lower];
+    if (suggestion && suggestion !== lower) {
+      const offset = match.index;
+      const length = word.length;
+      const finalSuggestion =
+        word[0] === word[0].toUpperCase() && word[0] !== word[0].toLowerCase()
+          ? suggestion.charAt(0).toUpperCase() + suggestion.slice(1)
+          : suggestion;
+
+      issues.push({
+        id: `${targetType}_${blockId || "title"}_${offset}_${length}`,
+        targetType,
+        blockId,
+        blockIndex,
+        offset,
+        length,
+        original: word,
+        suggestions: [finalSuggestion],
+        message: "Possible spelling mistake found.",
+        contextBefore: text.slice(Math.max(0, offset - 25), offset),
+        contextAfter: text.slice(offset + length, Math.min(text.length, offset + length + 25)),
+        ruleType: "spelling",
+      });
+    }
+  }
+  return issues;
+}
+
+async function inspectWithLanguageTool(
+  text: string,
+  targetType: "title" | "block",
+  blockId?: string,
+  blockIndex?: number
+): Promise<GrammarInspectionIssue[]> {
+  if (!text || text.trim().length === 0) return [];
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
+
+    const body = new URLSearchParams();
+    body.append("text", text);
+    body.append("language", "en-US");
+
+    const res = await fetch("https://api.languagetool.org/v2/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      return inspectWithLocalRules(text, targetType, blockId, blockIndex);
+    }
+
+    const data = await res.json();
+    const issues: GrammarInspectionIssue[] = [];
+
+    for (const m of data.matches || []) {
+      const suggestions: string[] = Array.isArray(m.replacements)
+        ? m.replacements.slice(0, 3).map((r: any) => String(r.value))
+        : [];
+      if (suggestions.length === 0) continue;
+
+      const offset = Number(m.offset);
+      const length = Number(m.length);
+      const original = text.slice(offset, offset + length);
+      if (!original) continue;
+
+      const issueType = String(m.rule?.issueType || "").toLowerCase();
+      issues.push({
+        id: `${targetType}_${blockId || "title"}_${offset}_${length}`,
+        targetType,
+        blockId,
+        blockIndex,
+        offset,
+        length,
+        original,
+        suggestions,
+        message: m.message || "Suggested improvement",
+        contextBefore: text.slice(Math.max(0, offset - 25), offset),
+        contextAfter: text.slice(offset + length, Math.min(text.length, offset + length + 25)),
+        ruleType: issueType.includes("misspelling") || issueType.includes("typographical") ? "spelling" : "grammar",
+      });
+    }
+
+    return issues;
+  } catch {
+    return inspectWithLocalRules(text, targetType, blockId, blockIndex);
+  }
 }
 
 async function fixWithLanguageTool(text: string): Promise<{ corrected: string; count: number }> {
@@ -87,6 +209,31 @@ export async function POST(req: Request) {
         corrected: result.corrected,
         count: result.count,
       });
+    }
+
+    // 1.5 Word-style Inspection Mode (returns issues without mutating text)
+    if (body.inspect === true && Array.isArray(body.blocks)) {
+      const allIssues: GrammarInspectionIssue[] = [];
+
+      if (typeof body.title === "string" && body.title.trim().length > 0) {
+        const titleIssues = await inspectWithLanguageTool(body.title, "title");
+        allIssues.push(...titleIssues);
+      }
+
+      const blockIssueLists = await Promise.all(
+        body.blocks.map(async (block: { id: string; text?: string; type?: string }, idx: number) => {
+          if (block.text && typeof block.text === "string" && block.type !== "code" && block.type !== "image" && block.type !== "task") {
+            return inspectWithLanguageTool(block.text, "block", block.id, idx);
+          }
+          return [];
+        })
+      );
+
+      for (const list of blockIssueLists) {
+        allIssues.push(...list);
+      }
+
+      return NextResponse.json({ issues: allIssues });
     }
 
     // 2. Full document blocks mode
