@@ -2273,11 +2273,11 @@ export function DocumentEditor({
             </div>
           )}
 
-          {/* Subtle Notion Hover Controls: Add icon / Add cover */}
+          {/* Subtle Notion Controls: Add icon / Add cover */}
           <div
             className={`flex items-center gap-1.5 mb-2 transition-opacity ${
               !coverUrl || !pageIcon
-                ? "opacity-75 sm:opacity-0 sm:group-hover/header:opacity-100 focus-within:opacity-100"
+                ? "opacity-75 hover:opacity-100 focus-within:opacity-100"
                 : "hidden"
             }`}
           >
@@ -2537,15 +2537,23 @@ export function DocumentEditor({
                 key={block.id}
                 onClick={(e) => handleBlockRowClick(block.id, idx, e)}
                 onMouseDown={(e) => {
-                  if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
-                    return;
-                  }
+                  if (e.button !== 0) return;
                   isDraggingMouseRef.current = true;
                   dragStartIndexRef.current = idx;
                   selectionAnchorIdxRef.current = idx;
                 }}
-                onMouseEnter={() => {
-                  if (isDraggingMouseRef.current && dragStartIndexRef.current !== null) {
+                onMouseEnter={(e) => {
+                  if (
+                    isDraggingMouseRef.current &&
+                    dragStartIndexRef.current !== null &&
+                    (e.buttons & 1) === 1 &&
+                    (idx !== dragStartIndexRef.current || selectedBlockIds.size > 0)
+                  ) {
+                    const activeEl = document.activeElement;
+                    if (activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement) {
+                      activeEl.blur();
+                    }
+                    window.getSelection()?.removeAllRanges();
                     const start = Math.min(dragStartIndexRef.current, idx);
                     const end = Math.max(dragStartIndexRef.current, idx);
                     const rangeIds = new Set(blocks.slice(start, end + 1).map((b) => b.id));
